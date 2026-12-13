@@ -36,4 +36,4 @@ function audioFiles() {
   };
 }
 
-export default defineConfig({ plugins: [audioFiles()] });
+export default defineConfig({ base: "./", plugins: [audioFiles()] });

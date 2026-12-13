@@ -3,31 +3,38 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CTF Auto-Battler</title>
+    <title>Banner Rush playtest</title>
+    <meta name="claude:search" content="A playable capture-the-flag auto-battler. You draft a squad of armored jump-troopers, give each one an order and a route, then watch them race for the enemy flag on a top-down flat vector map against an AI drafter. Includes a shop, merges, gold sinks like a Titan and orbital call-ins, and random defenses each match." />
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <main>
-      <div class="stage">
-        <canvas id="game" width="480" height="270"></canvas>
-        <div id="hud"><span class="red" id="score-red">0</span> : <span class="blue" id="score-blue">0</span><div id="clock">3:00</div></div>
-        <button id="start" class="overlay">Click to start (enables sound)</button>
+    <header id="topbar">
+      <div class="brand">Banner Rush <span class="tag">playtest build</span></div>
+      <div class="score"><span class="red" id="score-red">0</span><span class="sep">:</span><span class="blue" id="score-blue">0</span></div>
+      <div class="status"><span id="round-label">Round 1</span> · <span id="phase-label">Plan</span> <span id="clock"></span></div>
+      <div class="top-actions">
+        <button id="help-btn" title="How to play">How to play</button>
+        <button id="mute" title="Mute (M)">Sound on</button>
       </div>
-      <section class="panel">
-        <div class="row">
-          <button id="restart">New match</button>
-          <button id="mute">Mute</button>
+    </header>
+    <main id="layout">
+      <section class="stage-wrap">
+        <div class="stage">
+          <canvas id="game"></canvas>
+          <div id="banner" hidden></div>
+          <div id="modal" hidden></div>
         </div>
-        <label>Master <input type="range" min="0" max="1" step="0.05" data-bus="master" /></label>
-        <label>SFX <input type="range" min="0" max="1" step="0.05" data-bus="sfx" /></label>
-        <label>Voice <input type="range" min="0" max="1" step="0.05" data-bus="voice" /></label>
-        <label>Music <input type="range" min="0" max="1" step="0.05" data-bus="music" /></label>
-        <details>
-          <summary id="audio-summary">Audio files</summary>
-          <ul id="audio-status"></ul>
-        </details>
+        <div id="battle-bar" hidden>
+          <button id="pause" title="Pause (Space)">Pause</button>
+          <button data-speed="1" class="on">1×</button>
+          <button data-speed="2">2×</button>
+          <button data-speed="4">4×</button>
+          <button id="skip" title="Finish the battle instantly">Skip to end</button>
+          <span id="carrier-status"></span>
+        </div>
       </section>
+      <aside id="side"></aside>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>
