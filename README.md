@@ -14,7 +14,7 @@ node scripts/sim-check.mjs 20   # headless AI-vs-AI matches with the real game c
 
 ## What's in the playtest build
 
-- **One screen:** the map on top, a bar along the bottom with the shop, reroll and lock, the Titan, your card,
+- **One screen:** the map on top, a bar along the bottom with the shop, reroll and lock, your card,
   and gold with Ready at the bottom right. Score and clock sit at the top center; the battle feed at bottom left.
 - **Placement is the order:** drag a shop card into a zone (North lane, Anvil, South lane, High road, the Flank
   teleporter, or Defend). Raiders in a lane raid it, anyone else escorts there, the teleporter (max 2) drops units
@@ -48,7 +48,7 @@ playtest sim and gives the same scoring rates (about 0.8 captures per round).
 | Path | What |
 |---|---|
 | `src/game/sim.js` | The battle sim: map grid, pathing, momentum physics, projectiles, flags, signatures, call-ins. Deterministic from a seed, no rendering or audio, reports what happens as events. |
-| `src/game/match.js` | Match flow: shop, pool, zones and roles, cards, the Titan, random defense layout, AI drafters, income, Sudden Flag. |
+| `src/game/match.js` | Match flow: shop, pool, zones and roles, cards, building spots, random defense layout, AI drafters, income, Sudden Flag. |
 | `src/render/renderer.js` | Flat vector canvas renderer: baked terrain with rocks and lava cracks, units, shots, trails, effects.
 | `src/render/sprites.js` | The trooper sprites from the art-direction mock, cached per team, class, pose and facing. | |
 | `src/main.js` | UI and game loop: card pick, bottom bar, drag and drop (mouse and touch), Reveal, Battle and Recap. |
