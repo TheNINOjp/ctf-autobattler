@@ -26,11 +26,17 @@ node scripts/sim-check.mjs 20   # headless AI-vs-AI matches with the real game c
 - **Characters:** units are drawn as people with class-specific hair, hats and gear, plus a role badge (Raider,
   Guard, Sniper, Artillery, Support, Siege) over each one.
 - **Fixed shop with unlocks:** before round 1 you pick a free starting lineup of 3 unit types (one of each starts on the
-  field). Any other type costs 3 gold to unlock, once; after that each unit costs its base price. Max 3 of a type, 8 on the field.
+  field). Any other type costs 3 gold to unlock, once; after that each unit costs its base price. Up to 8 units on the field, any mix.
   Dasher costs 2. Income is 6 gold a round, +2 per capture, +1 when behind.
 - **The Gulch:** the bottom route is a zone like the High road. Raiders placed there raid through it; anyone else guards it,
   and a carrier only escapes home through the Gulch when no enemy guards it.
-- **Roguelike cards:** each round both players choose from the same three free cards, one tactic (Overclock,
+- **Counterplay instead of caps:** each unit deals +75% damage to the types it counters (`STRONG_VS` in sim.js):
+  guards and Arcwrights beat raiders, raiders dive snipers and support, Lancers and Breachers crack heavies.
+  Against raiders the bonus is anti-swarm: it scales with how many raiders run together (a lone one takes +10%).
+  The AI scouts your last squad and unlocks or buys counters, and trades spare raiders for guards against a rush.
+- **Duel arena (⚔):** pick two units (ability and stars too) and watch them fight one on one in the Anvil.
+- **Lane spread:** raiders on the same route take different lines across the lane instead of running single file.
+ each round both players choose from the same three free cards, one tactic (Overclock,
   Slipstream, Early Drop, Static Ground), one call-in (Lane Strike, Supply Drop, Speed Field) and one building
   (Turret, Base Mortar, Boost Pad, Gulch Bridge; buildings stay all match). Sudden Flag deals three tactics or
   call-ins. Nothing in the shop sells these any more.

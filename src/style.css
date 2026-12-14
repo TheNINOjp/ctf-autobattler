@@ -210,3 +210,32 @@ kbd { background: #2a2636; border: 1px solid #423b55; border-radius: 4px; paddin
 }
 @media (max-height: 400px) { .pick-sub { display: none; } .cards { gap: 8px; } .rcard { width: 160px; } .rcard .tx { font-size: 10.5px; } }
 #bar:empty { display: none; }
+
+/* counters line in setup */
+.abtx .vs, .dside .vs { color: #8fe3c9; }
+/* duel arena */
+.card-modal.duel { max-width: 860px; }
+.dsides { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: start; }
+.dvs { font-weight: 800; font-size: 22px; color: var(--dim); align-self: center; }
+.dside { border: 1px solid #ffffff1f; border-radius: 12px; padding: 8px; }
+.dside h3 { margin: 0 0 6px; font-size: 15px; }
+.dside.red h3, b.r { color: #ff6b6b; } .dside.blue h3, b.b { color: #6aa8ff; }
+.dside.red { border-color: #ff6b6b55; } .dside.blue { border-color: #6aa8ff55; }
+.dunits { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 6px; }
+.dunits .du { display: flex; flex-direction: column; align-items: center; padding: 3px 2px; font-size: 10.5px; border-radius: 8px; }
+.dunits .du canvas { width: 30px; height: 30px; }
+.dside .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.dside .opts button { padding: 3px 6px; font-size: 12px; border-radius: 8px; }
+.stars-pick { display: flex; gap: 4px; margin: 6px 0 4px; }
+.stars-pick button { flex: 1; padding: 2px 4px; font-size: 12px; color: #ffd25e; }
+.dside .vs { font-size: 11.5px; }
+.dnote { text-align: center; margin-top: 8px; }
+.card-modal.duel-res ul { padding-left: 18px; }
+.duel-title { font-size: 15px; padding: 0 8px; align-self: center; }
+#bar > .primary, #bar > button { align-self: center; margin-left: 6px; }
+@media (max-height: 520px) {
+  .card-modal.duel { padding: 10px 12px; } .card-modal.duel h2 { font-size: 17px; margin: 0; } .card-modal.duel .note { display: none; }
+  .dunits .du canvas { width: 22px; height: 22px; } .dunits .du { font-size: 9px; padding: 1px; }
+  .dside .opts { grid-template-columns: repeat(4, 1fr); } .dside .opts button { font-size: 9.5px; padding: 2px 3px; }
+  .dside .abtx { display: none; } .dvs { font-size: 15px; } .dside { padding: 5px; } .dside h3 { font-size: 12px; margin-bottom: 3px; }
+}

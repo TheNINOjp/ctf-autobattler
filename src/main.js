@@ -6,8 +6,8 @@ import { AudioManager } from "./audio/AudioManager.js";
 import { AUDIO_MANIFEST } from "./audio/manifest.js";
 import audioFiles from "virtual:audio-files";
 import { synth } from "./audio/synth.js";
-import { DT, UNITS, CFG, MW, ROUTES, POD, mirror, GameMap, BASE_PADS, RADIUS, STATIC, ABILITIES, SHOP_UNITS } from "./game/sim.js";
-import { Match, AI_STYLES, BOARD_MAX, BUILD_SPOTS, UNLOCK_COST, START_TYPES, MAX_PER_TYPE, upgradeCost, ZONES, roleFor, CARDS, TYPE_NAME, isRaider } from "./game/match.js";
+import { DT, UNITS, CFG, MW, ROUTES, POD, mirror, GameMap, BASE_PADS, RADIUS, STATIC, ABILITIES, SHOP_UNITS, Battle, Unit, STRONG_VS, COUNTER_MULT, MH } from "./game/sim.js";
+import { Match, AI_STYLES, BOARD_MAX, BUILD_SPOTS, UNLOCK_COST, START_TYPES, upgradeCost, ZONES, roleFor, CARDS, TYPE_NAME, isRaider } from "./game/match.js";
 import { Renderer, TEAM, PAL, hexA, drawPlanUnit } from "./render/renderer.js";
 import { portrait, bodyHeight, ROLE, ROLE_NAME } from "./render/sprites.js";
 
@@ -86,6 +86,8 @@ const abilityOf = (team, cls) => {
   return a ? { key: a[0], name: a[1], text: a[2] } : null;
 };
 
+const strongText = (cls) => (STRONG_VS[cls] ?? []).map((k) => INFO[k]?.name ?? k).join(", ") || "nothing in particular";
+
 // ── pre-match setup: one ability out of four for each unit type ──
 let lineup = ["dasher", "bulwark", "lancer"];
 function showSetup() {
@@ -105,7 +107,7 @@ function showSetup() {
         h("button", { class: `lu ${inL ? "on" : ""}`, onclick: () => toggle(cls) }, inL ? "✓ Lineup" : "+ Lineup")),
       h("div", { class: "abs" },
         h("div", { class: "opts" }, ABILITIES[cls].map(([k, name, text]) => h("button", { class: k === sel ? "on" : "", title: text, onclick: () => { p.setAbility(cls, k); sound("ui_click"); showSetup(); } }, name))),
-        h("div", { class: "abtx" }, cur[2])));
+        h("div", { class: "abtx" }, cur[2], h("span", { class: "vs" }, ` Strong vs ${strongText(cls)}.`))));
   });
   modal("setup",
     h("h2", {}, "Squad setup"),
@@ -113,6 +115,7 @@ function showSetup() {
     h("p", { class: "note" }, `Also pick one ability per unit type. It applies to every copy you field this match. The ${ai().style} drafter is choosing too.`),
     h("div", { class: "abgrid" }, rows),
     h("div", { class: "row" },
+      h("button", { onclick: () => { sound("ui_click"); showDuelPicker(); } }, "⚔ Duel arena"),
       h("button", { onclick: () => { for (const cls of SHOP_UNITS) { const l = ABILITIES[cls]; p.setAbility(cls, l[Math.floor(Math.random() * l.length)][0]); } showSetup(); } }, "Randomize"),
       h("button", { class: "primary", disabled: lineup.length !== START_TYPES, onclick: () => { sound("ui_click"); me().setLineup(lineup); startPlan(); } }, lineup.length === START_TYPES ? "Start match" : `Pick ${START_TYPES - lineup.length} more for your lineup`)));
   requestAnimationFrame(() => { for (const c of $("modal").querySelectorAll("canvas[data-cls]")) portrait(c, c.dataset.cls); });
@@ -240,8 +243,30 @@ function frame(now) {
     alpha = Math.min(1, acc / DT);
     if (battle.over) { battle.units.forEach((u) => { u.px = u.py = null; }); setTimeout(endBattle, 900); phase = "ending"; }
   }
+  if (phase === "duel" && duel && !paused) {
+    const b = duel.battle;
+    acc += dt * speed;
+    let n = 0;
+    while (acc >= DT && !b.over && n < 40) {
+      for (const u of b.units) { u.px = u.x; u.py = u.y; }
+      b.step();
+      acc -= DT; n++;
+    }
+    alpha = Math.min(1, acc / DT);
+    if (b.over && !duel.done) { duel.done = true; setTimeout(showDuelResult, 700); }
+  }
   if (phase === "battle" || phase === "ending") updateHud();
-  if (battle) R.draw(battle, alpha);
+  if (phase === "duel" && duel) {
+    const al = duel.battle.units.filter((u) => u.alive);
+    if (al.length) {
+      const mx = al.reduce((a, u) => a + u.x, 0) / al.length, my = al.reduce((a, u) => a + u.y, 0) / al.length;
+      const v = R.view, W = 600, H = 340;
+      const tx = Math.max(0, Math.min(MW - W, mx - W / 2)), ty = Math.max(0, Math.min(MH - H, my - H / 2));
+      R.setView({ x: v.x + (tx - v.x) * 0.06, y: v.y + (ty - v.y) * 0.06, w: W, h: H });
+    }
+    R.draw(duel.battle, alpha);
+  }
+  else if (battle) R.draw(battle, alpha);
   else if (previewBattle && (phase === "plan" || phase === "reveal")) R.draw(staticsOnly(previewBattle), 1, drawPlanOverlay);
   else R.draw(null);
   if (sel != null) placePop();
@@ -413,12 +438,108 @@ function modal(cls, ...kids) {
 }
 function closeModal() { $("modal").hidden = true; }
 
+// ── duel arena: pick two units and watch them fight in the Anvil ──
+let duel = null; // { battle, back, done }
+const duelCfg = { red: { cls: "dasher", ab: null, star: 1 }, blue: { cls: "bulwark", ab: null, star: 1 } };
+function showDuelPicker() {
+  const side = (team) => {
+    const c = duelCfg[team];
+    const abs = ABILITIES[c.cls];
+    const ab = c.ab && abs.some(([k]) => k === c.ab) ? c.ab : abs[0][0];
+    const cur = abs.find(([k]) => k === ab);
+    return h("div", { class: `dside ${team}` },
+      h("h3", {}, team === "red" ? "Red" : "Blue"),
+      h("div", { class: "dunits" }, SHOP_UNITS.map((k) => h("button", { class: `du ${k === c.cls ? "on" : ""}`, title: `${INFO[k].name}: strong vs ${strongText(k)}`, onclick: () => { c.cls = k; c.ab = null; sound("ui_click"); showDuelPicker(); } },
+        h("canvas", { "data-cls": k, "data-team": team }), h("span", {}, INFO[k].name)))),
+      h("div", { class: "opts" }, abs.map(([k, name, text]) => h("button", { class: k === ab ? "on" : "", title: text, onclick: () => { c.ab = k; sound("ui_click"); showDuelPicker(); } }, name))),
+      h("div", { class: "abtx" }, cur[2]),
+      h("div", { class: "stars-pick" }, [1, 2, 3].map((n) => h("button", { class: n === c.star ? "on" : "", onclick: () => { c.star = n; showDuelPicker(); } }, STAR(n)))),
+      h("div", { class: "vs" }, `Strong vs ${strongText(c.cls)}`));
+  };
+  const r = duelCfg.red.cls, b = duelCfg.blue.cls;
+  const note = STRONG_VS[r]?.includes(b) && STRONG_VS[b]?.includes(r) ? "They counter each other."
+    : STRONG_VS[r]?.includes(b) ? `${INFO[r].name} counters ${INFO[b].name}: +${Math.round((COUNTER_MULT - 1) * 100)}% damage.`
+    : STRONG_VS[b]?.includes(r) ? `${INFO[b].name} counters ${INFO[r].name}: +${Math.round((COUNTER_MULT - 1) * 100)}% damage.`
+    : "Neither one counters the other.";
+  modal("duel",
+    h("h2", {}, "Duel arena"),
+    h("p", { class: "note" }, "Pick two units and watch them fight one on one in the Anvil. No respawns, first one down loses."),
+    h("div", { class: "dsides" }, side("red"), h("div", { class: "dvs" }, "VS"), side("blue")),
+    h("p", { class: "lead dnote" }, note),
+    h("div", { class: "row" },
+      h("button", { onclick: leaveDuel }, phase === "duel" ? "Leave arena" : "Close"),
+      h("button", { class: "primary", onclick: startDuel }, "Fight!")));
+  requestAnimationFrame(() => { for (const c of $("modal").querySelectorAll("canvas[data-cls]")) portrait(c, c.dataset.cls, c.dataset.team || "red"); });
+}
+function startDuel() {
+  sound("match_start");
+  const cx = MW / 2, cy = 285;
+  const mk = (team, x) => {
+    const c = duelCfg[team];
+    const ab = c.ab && ABILITIES[c.cls].some(([k]) => k === c.ab) ? c.ab : ABILITIES[c.cls][0][0];
+    return new Unit({ team, cls: c.cls, order: "duel", star: c.star, ab, home: [x, cy], uid: `${team[0]}_${c.cls}1` });
+  };
+  const back = duel ? duel.back : phase;
+  const b = new Battle({ units: [mk("red", cx - 80), mk("blue", cx + 80)], map: new GameMap(), seed: (Math.random() * 1e6) | 0, duel: true, emit: onEvent });
+  duel = { battle: b, back, done: false };
+  phase = "duel";
+  closeModal(); closePop(); sel = null;
+  feed = []; renderFeed();
+  R.bake(b.map, b.pads, { pools: [] });
+  R.clearFx();
+  R.setView({ x: cx - 300, y: cy - 170, w: 600, h: 340 });
+  acc = 0; paused = false;
+  renderBar();
+}
+function showDuelResult() {
+  if (!duel) return;
+  const b = duel.battle;
+  const [ru, bu] = b.units;
+  const won = b.winnerTeam;
+  const line = (u) => h("li", {}, h("b", { class: u.team === "red" ? "r" : "b" }, `${INFO[u.cls].name} ${STAR(u.star)}`), ` · ${Math.round(u.stats.dmg)} damage dealt · ${u.alive ? `${Math.max(0, Math.round(u.hp))}/${Math.round(u.maxhp)} HP left` : "down"}`);
+  modal("duel-res",
+    h("h2", {}, won ? `${won === "red" ? "Red" : "Blue"} ${INFO[(won === "red" ? ru : bu).cls].name} wins` : "Time: no winner"),
+    h("p", { class: "note" }, `Lasted ${b.t.toFixed(1)} s.`),
+    h("ul", {}, line(ru), line(bu)),
+    h("div", { class: "row" },
+      h("button", { onclick: leaveDuel }, "Leave arena"),
+      h("button", { onclick: showDuelPicker }, "Change units"),
+      h("button", { class: "primary", onclick: startDuel }, "Rematch")));
+}
+function leaveDuel() {
+  closeModal();
+  if (!duel) return;
+  phase = duel.back;
+  duel = null;
+  if (speed < 1) setSpeed(1);
+  feed = []; renderFeed();
+  R.setView(null);
+  R.clearFx();
+  if (match) refreshPreview();
+  renderBar();
+  updateHud();
+  if (phase === "setup") showSetup();
+  else if (phase === "plan" && !me().card) showCards();
+}
+function duelBar() {
+  const r = duelCfg.red, bl = duelCfg.blue;
+  return [
+    h("div", { class: "duel-title" }, h("b", { class: "r" }, `${INFO[r.cls].name} ${STAR(r.star)}`), " vs ", h("b", { class: "b" }, `${INFO[bl.cls].name} ${STAR(bl.star)}`)),
+    h("div", { class: "grow" }),
+    h("div", { class: "speed" },
+      ...[[0.5, "½×"], [1, "1×"], [2, "2×"]].map(([s, t]) => h("button", { "data-speed": s, class: speed === s ? "on" : "", onclick: () => { setSpeed(s); renderBar(); } }, t))),
+    h("button", { onclick: showDuelPicker }, "Change units"),
+    h("button", { class: "primary", onclick: leaveDuel }, "Leave arena"),
+  ];
+}
+
 // ── bottom bar ───────────────────────────────────────────────
 function renderBar() {
   const bar = $("bar");
   bar.replaceChildren();
   if (!match || phase === "setup") return;
-  if (phase === "plan") bar.append(...planBar());
+  if (phase === "duel") bar.append(...duelBar());
+  else if (phase === "plan") bar.append(...planBar());
   else if (phase === "reveal") bar.append(...revealBar());
   else bar.append(...battleBar());
   updateHud();
@@ -453,7 +574,7 @@ function planBar() {
       const can = p.canBuy(k);
       const el = h("div", { class: `ucard ${can ? "" : "cant"}`, title: tip },
         h("span", { class: "cost" }, u.cost),
-        have > 0 && h("span", { class: "tag" }, `${have}/${MAX_PER_TYPE}`),
+        have > 0 && h("span", { class: "tag" }, `×${have}`),
         h("canvas", { "data-cls": k }),
         h("div", { class: "nm" }, INFO[k].name), h("div", { class: "role" }, INFO[k].role));
       el.addEventListener("pointerdown", (e) => beginDrag(e, el, { kind: "shop", cls: k, ok: can }));
@@ -587,7 +708,7 @@ function tryBuy(d, zone) {
   const p = me();
   if (!d.ok) {
     const k = d.cls;
-    banner(UNITS[k].cost > p.gold ? "Not enough gold" : p.countOf(k) >= MAX_PER_TYPE ? `Max ${MAX_PER_TYPE} ${INFO[k].name}s on the field` : `Squad is full (${BOARD_MAX}). Sell a unit, or upgrade the ones you have.`, 2000);
+    banner(UNITS[k].cost > p.gold ? "Not enough gold" : `Squad is full (${BOARD_MAX}). Sell a unit, or upgrade the ones you have.`, 2000);
     return;
   }
   if (zone && !p.zoneOk(zone)) { banner("The flank teleporter holds 2 units", 2000); return; }
@@ -725,7 +846,8 @@ function showHelp() {
     h("ul", {},
       h("li", {}, "Pick one free card. Both teams choose from the same three: a tactic and a call-in last one round, a building stays all match."),
       h("li", {}, `Before the match, pick a free starting lineup of ${START_TYPES} unit types (one of each starts on the field) and one of four abilities for each unit type.`),
-      h("li", {}, `The shop always shows all 8 unit types. Types in your lineup cost their base price. Any other type costs ${UNLOCK_COST} gold to unlock once, then its base price. Up to ${MAX_PER_TYPE} of one type.`),
+      h("li", {}, `The shop always shows all 8 unit types. Types in your lineup cost their base price. Any other type costs ${UNLOCK_COST} gold to unlock once, then its base price.`),
+      h("li", {}, `Counters: each unit deals +${Math.round((COUNTER_MULT - 1) * 100)}% damage to the types it is strong against. Guards and Arcwrights punish raiders that run in packs; a lone raider barely notices. Try match-ups in the Duel arena (⚔).`),
       h("li", {}, `Drag units from the bar onto the map, up to ${BOARD_MAX}. Tap a card to drop it in a sensible spot. Go wide with lots of cheap units, or upgrade a few into ★★ and ★★★ (+60% / +130% HP and damage).`),
       h("li", {}, "Where you drop a unit is its job. Raiders (Dasher, Breacher) in a lane raid down it. Anyone else in a lane escorts raiders there. The flank teleporter (max 2) sends a unit by drop pod into the enemy Gulch. Defend holds your flag; Lancer and Arcwright overwatch from Defend or the High road."),
       h("li", {}, "Units stay on the field between rounds. Drag them to change lanes, drag one onto the bar to sell it (full refund), or tap one to upgrade it."),
@@ -759,6 +881,11 @@ function skip() {
   battle.emitFn = quiet;
 }
 $("help-btn").addEventListener("click", showHelp);
+$("duel-btn").addEventListener("click", () => {
+  if (phase === "duel") return showDuelPicker();
+  if (!match || !["setup", "plan", "recap", "over"].includes(phase)) { banner("Open the duel arena between battles", 2000); return; }
+  showDuelPicker();
+});
 $("mute").addEventListener("click", toggleMute);
 function toggleMute() { audio.setMuted(!audio.muted); $("mute").textContent = audio.muted ? "×" : "♪"; }
 const fullBtn = $("full");

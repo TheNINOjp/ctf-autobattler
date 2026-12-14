@@ -43,10 +43,18 @@ export class Renderer {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.canvas.width = Math.max(1, Math.round(r.width * dpr));
     this.canvas.height = Math.max(1, Math.round(r.height * dpr));
-    this.scale = Math.min(this.canvas.width / MW, this.canvas.height / MH);
-    this.ox = (this.canvas.width - MW * this.scale) / 2;
-    this.oy = (this.canvas.height - MH * this.scale) / 2;
+    this.fit();
   }
+
+  fit() {
+    const v = this.view ?? { x: 0, y: 0, w: MW, h: MH };
+    this.scale = Math.min(this.canvas.width / v.w, this.canvas.height / v.h);
+    this.ox = (this.canvas.width - v.w * this.scale) / 2 - v.x * this.scale;
+    this.oy = (this.canvas.height - v.h * this.scale) / 2 - v.y * this.scale;
+  }
+
+  /** Zoom the camera onto a world rect (the duel arena), or back to the whole map with null. */
+  setView(v) { this.view = v; this.fit(); }
 
   /** Screen (CSS px) -> world coordinates. */
   toWorld(cx, cy) {

@@ -48,6 +48,20 @@ export const UNITS = {
   mortar:      { cost: 4, weight: "static", hp: 200, speed: 0, weapon: "mortar", interval: 4.0, range: 430, aim: 6 },
   sentry:      { cost: 0, weight: "static", hp: 50, speed: 0, weapon: "sdart", interval: 1.5, range: 100, aim: 4 },
 };
+// Counterplay: each unit deals bonus damage to the types it counters. A rough triangle:
+// guards and splash beat raiders, raiders dive the back line, snipers and breachers crack heavies.
+export const COUNTER_MULT = 1.75;
+export const STRONG_VS = {
+  dasher: ["lancer", "arcwright", "rigger"],
+  breacher: ["bulwark", "warden", "turret"],
+  bulwark: ["dasher", "breacher"],
+  warden: ["dasher", "breacher"],
+  interceptor: ["dasher", "lancer"],
+  lancer: ["bulwark", "arcwright", "interceptor"],
+  arcwright: ["dasher", "warden", "rigger"],
+  rigger: ["interceptor"],
+  turret: ["dasher"],
+};
 // Each unit type has 4 abilities; players pick one per type in the pre-match setup. The first is the default.
 export const ABILITIES = {
   dasher: [
@@ -417,7 +431,8 @@ export class Battle {
    *   units: Unit[] (both teams), map: GameMap, seed, score: {red, blue} match score before this round,
    *   tactics: {red, blue}, callins: {red, blue}, extraPads: [[x,y,dir]], pools: [[x,y,r]], sudden: bool, emit(kind, data)
    */
-  constructor({ units, map, seed = 1, score = { red: 0, blue: 0 }, tactics = {}, callins = {}, extraPads = [], pools = [], sudden = false, emit = () => {} }) {
+  constructor({ units, map, seed = 1, score = { red: 0, blue: 0 }, tactics = {}, callins = {}, extraPads = [], pools = [], sudden = false, duel = false, emit = () => {} }) {
+    this.duel = duel; // duel arena: no respawns, ends when one side is down (or at 60 s)
     this.rng = makeRng(seed);
     this.map = map;
     this.t = 0;
@@ -513,13 +528,16 @@ export class Battle {
       if (ef.state === "carried") {
         if (of.state === "carried") return [of.carrier.x, of.carrier.y];
         const c = ef.carrier;
-        return [c.x - (u.team === "red" ? 12 : -12), c.y];
+        return this.spread(u, c.x - (u.team === "red" ? 12 : -12), c.y, u.team === "red" ? 1 : -1, 0);
       }
       const route = ROUTES[u.order === "raid" ? u.route : "flank"];
       while (u.wp < route.length) {
         const [wx, wy] = mirror(route[u.wp], u.team);
         if (hypot(wx - u.x, wy - u.y) < 28) u.wp++;
-        else return [wx, wy];
+        else {
+          const [px, py] = u.wp ? mirror(route[u.wp - 1], u.team) : [u.x, u.y];
+          return u.wp < route.length - 1 ? this.spread(u, wx, wy, wx - px, wy - py) : [wx, wy];
+        }
       }
       return [ef.x, ef.y];
     }
@@ -548,6 +566,26 @@ export class Battle {
     return u.home;
   }
 
+  /** Raiders on the same route spread across the lane instead of running single file:
+   *  each takes its own side offset, square to the direction of travel (centre, right, left, ...). */
+  spread(u, x, y, dx, dy) {
+    const mates = this.units.filter((v) => v.team === u.team && v.alive && !v.carrying && (v.order === "raid" || v.order === "flank") && v.route === u.route && v.order === u.order);
+    if (mates.length < 2) return [x, y];
+    mates.sort((a, b) => (a.uid < b.uid ? -1 : 1));
+    const i = mates.indexOf(u);
+    const off = [0, 18, -18, 32, -32, 9, -9, 25][i % 8];
+    if (!off) return [x, y];
+    const d = Math.hypot(dx, dy) || 1;
+    const nx = -dy / d, ny = dx / d;
+    const lv = this.map.levelAt(x, y);
+    for (const k of [1, 0.6, 0.3]) {
+      const qx = x + nx * off * k, qy = y + ny * off * k;
+      const l = this.map.levelAt(qx, qy);
+      if (l !== WALL && Math.abs(l - lv) < 0.3) return [qx, qy];
+    }
+    return [x, y];
+  }
+
   /** Where an escort should run next to a friendly runner: behind and off to one side of its motion. */
   wingSpot(u, m) {
     const sp = m.speed();
@@ -561,6 +599,11 @@ export class Battle {
 
   /** Duels: who (if anyone) this unit should stop and fight. Dashers never stop; carriers never stop. */
   engageTarget(u) {
+    if (u.order === "duel") {
+      let best = null, bd = 1e9;
+      for (const v of this.enemies(u)) { const d = hypot(v.x - u.x, v.y - u.y); if (!v.isStatic && d < bd) { bd = d; best = v; } }
+      return best;
+    }
     if (u.cls === "dasher" || u.carrying || u.isStatic || u.cls === "titan" || u.order === "overwatch") return null;
     if (this.t < (u.engCheck || 0)) return u.eng && u.eng.alive ? u.eng : null;
     u.engCheck = this.t + 0.4;
@@ -619,6 +662,11 @@ export class Battle {
     this.moveShots();
     this.flagLogic();
     this.t += DT;
+    if (this.duel) {
+      for (const tm of ["red", "blue"]) if (!this.units.some((u) => u.team === tm && u.alive && !u.isStatic)) { this.winnerTeam = enemyOf(tm); this.finish("duel"); }
+      if (this.t >= 60) this.finish("time");
+      return;
+    }
     if (this.t >= CFG.battleLen && !this.sudden) this.finish("time");
     if (Math.max(this.matchCaps.red, this.matchCaps.blue) >= CFG.winCaps) this.finish("win");
     if (this.sudden && (this.caps.red || this.caps.blue)) this.finish("sudden");
@@ -1150,6 +1198,15 @@ export class Battle {
     }
   }
 
+  /** Counter bonus. Against raiders it is anti-swarm: it grows with how many raiders run together
+   *  (a lone raider takes +10%, a pack of 4 takes the full bonus). Other counters are flat. */
+  counterMult(v) {
+    if (v.cls !== "dasher" && v.cls !== "breacher") return COUNTER_MULT;
+    let n = 0;
+    for (const w of this.units) if (w.alive && w.team === v.team && (w.cls === "dasher" || w.cls === "breacher") && hypot(w.x - v.x, w.y - v.y) < 110) n++;
+    return 1 + (COUNTER_MULT - 1) * Math.min(1, 0.15 + (n - 1) * 0.3);
+  }
+
   damage(v, dmg, src, push = 0, px = 0, py = 0) {
     if (!v.alive) return;
     if (v.isStatic) push = 0;
@@ -1161,6 +1218,7 @@ export class Battle {
     if (this.t < v.shieldUntil) dmg *= 0.5;
     if (this.t < v.markedUntil) dmg *= 1.2;
     if (src.ab === "demolition" && v.isStatic) dmg *= 1.6;
+    if (STRONG_VS[src.cls]?.includes(v.cls)) dmg *= this.counterMult(v);
     if (src.ab === "hunter" && v.carrying) dmg *= 1.4;
     if (!v.isStatic && this.units.some((w) => w.alive && w.team === v.team && w.ab === "bodyguard" && w !== v && hypot(w.x - v.x, w.y - v.y) < 50)) dmg *= 0.75;
     push *= v.m.pushIn;
@@ -1188,6 +1246,7 @@ export class Battle {
     if (v.carrying) this.dropFlag(v, false, src);
     v.respawnAt = this.t + CFG.respawnBase + CFG.respawnPerCap * this.matchCaps[enemyOf(v.team)] + (v.order === "flank" ? CFG.podRedeployExtra : 0) + v.m.resp;
     if (v.cls === "titan") v.respawnAt = this.t + CFG.titanRespawn;
+    if (this.duel) v.respawnAt = 1e9;
     if (v.isStatic) v.respawnAt = 1e9;
     v.tether = null;
   }
