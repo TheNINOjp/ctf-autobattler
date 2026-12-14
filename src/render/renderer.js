@@ -2,7 +2,7 @@
 // (1040 x 560), scaled to fit. The terrain is baked once per battle into an offscreen canvas.
 
 import { MW, MH, GW, GH, TILE, WALL, UNITS, STATIC, mirror, CFG, makeRng, RADIUS } from "../game/sim.js";
-import { TC, drawTrooper, bodyHeight } from "./sprites.js";
+import { TC, drawTrooper, bodyHeight, drawRoleIcon } from "./sprites.js";
 
 export const PAL = {
   bg: "#101015", gulch: "#1b1824", gulch2: "#221e2d", valley: "#2e2733", valley2: "#342c39", anvil: "#40364a",
@@ -510,8 +510,10 @@ function drawUnit(g, u, x, y, battle, time) {
   }
   drawTrooper(g, u.cls, u.team, x, fy - bob, H, { pose, flip, flash: hurt });
   if (battle.t < u.unfoldUntil) { g.strokeStyle = hexA("#ffffff", 0.7); g.setLineDash([2, 2]); g.beginPath(); g.arc(x, cy, H * 0.6, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); }
-  hpBar(g, x, fy - H - 5, Math.max(16, u.rad * 2.4), u.hp / u.maxhp, T.l);
-  if (u.star > 1) { g.fillStyle = PAL.gold; g.font = "700 7px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("★".repeat(u.star), x, fy - H - 9); }
+  const bw = Math.max(16, u.rad * 2.4);
+  hpBar(g, x + 4, fy - H - 5, bw, u.hp / u.maxhp, T.l);
+  drawRoleIcon(g, u.cls, x - bw / 2 - 1, fy - H - 4, u.cls === "titan" ? 5.5 : 4.4, u.team);
+  if (u.star > 1) { g.fillStyle = PAL.gold; g.font = "700 7px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("★".repeat(u.star), x + 4, fy - H - 9); }
 }
 
 /** A board unit drawn on the plan screen (no battle state). */
@@ -523,7 +525,8 @@ export function drawPlanUnit(g, cls, team, x, y, { star = 1, alpha = 1, ring = n
   if (ring) { g.strokeStyle = ring; g.lineWidth = 2; g.beginPath(); g.ellipse(x, fy, rad * 1.8, rad * 0.75, 0, 0, Math.PI * 2); g.stroke(); }
   g.restore();
   drawTrooper(g, cls, team, x, fy, H, { flip: team === "blue", alpha });
-  if (star > 1) { g.fillStyle = PAL.gold; g.font = "700 8px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("★".repeat(star), x, fy - H - 4); }
+  g.save(); g.globalAlpha = alpha; drawRoleIcon(g, cls, x, fy - H - 6, cls === "titan" ? 6.5 : 5.5, team); g.restore();
+  if (star > 1) { g.fillStyle = PAL.gold; g.font = "700 8px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("★".repeat(star), x, fy - H - 15); }
   return H;
 }
 export { drawStatic };

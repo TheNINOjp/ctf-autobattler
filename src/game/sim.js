@@ -48,6 +48,65 @@ export const UNITS = {
   mortar:      { cost: 4, weight: "static", hp: 200, speed: 0, weapon: "mortar", interval: 4.0, range: 430, aim: 6 },
   sentry:      { cost: 0, weight: "static", hp: 50, speed: 0, weapon: "sdart", interval: 1.5, range: 100, aim: 4 },
 };
+// Each unit type has 4 abilities; players pick one per type in the pre-match setup. The first is the default.
+export const ABILITIES = {
+  dasher: [
+    ["phase_skin", "Phase Skin", "The first hit taken while carrying the flag passes through."],
+    ["sprint", "Sprinter", "Runs 12% faster all the time."],
+    ["slick", "Slick Exit", "Grabbing the flag leaves a 3 s stasis puddle that slows chasers."],
+    ["second_wind", "Second Wind", "Respawns 2 s faster."],
+  ],
+  breacher: [
+    ["blast_jump", "Blast Jump", "A +90 speed burst every 6 s while raiding."],
+    ["demolition", "Demolition", "Pulse discs deal +60% damage to turrets, sentries and mortars."],
+    ["knockout", "Knockout Disc", "Pulse discs push 60% harder: easier to knock carriers loose."],
+    ["armored", "Plated", "+30% HP, 8% slower."],
+  ],
+  bulwark: [
+    ["repulsor_bash", "Repulsor Bash", "A 180 push on one nearby enemy every 6 s."],
+    ["bodyguard", "Bodyguard", "Allies within 50 px take 25% less damage."],
+    ["anchor", "Anchor", "+20% HP and barely moves when pushed."],
+    ["shockwave", "Shockwave", "The bash hits every enemy within 50 px, every 9 s."],
+  ],
+  warden: [
+    ["gravity_well", "Gravity Well", "Pulls raiders into a well for 5 s. Every 12 s."],
+    ["stasis_field", "Stasis Field", "A big field that strips extra speed for 6 s. Every 10 s."],
+    ["quick_wells", "Quick Wells", "Small 3 s wells every 6 s."],
+    ["shard_storm", "Shard Storm", "No wells, but fires 6 shards instead of 4."],
+  ],
+  interceptor: [
+    ["tether", "Tether", "Leashes a fast target or carrier for 2.5 s. Every 9 s."],
+    ["long_leash", "Long Leash", "Tethers from further away and holds for 4 s. Every 12 s."],
+    ["hunter", "Carrier Hunter", "+40% damage against flag carriers."],
+    ["snare_darts", "Snare Darts", "No tether, but every hit bleeds 15% of the target's speed."],
+  ],
+  lancer: [
+    ["drag_round", "Drag Round", "Every 3rd bolt cuts the target's speed by 40%."],
+    ["heavy_round", "Heavy Round", "+35% damage, fires 20% slower."],
+    ["long_barrel", "Long Barrel", "+25% range."],
+    ["spotter", "Spotter", "Hits mark the target: it takes 20% more damage from everyone for 3 s."],
+  ],
+  arcwright: [
+    ["concussion_shell", "Concussion Shell", "Every 3rd shell knocks the flag loose."],
+    ["cluster", "Cluster Shells", "+50% blast radius, 15% less damage."],
+    ["tar_shell", "Tar Shell", "Every 3rd shell leaves a tar pool for 5 s that caps enemy speed."],
+    ["rapid_battery", "Rapid Battery", "Fires 35% faster, 20% less damage."],
+  ],
+  rigger: [
+    ["boost_pad", "Boost Pad", "Drops a boost pad on its lane and lobs heal canisters."],
+    ["field_medic", "Field Medic", "No pad, but heals 60% more and twice as often."],
+    ["jet_fuel", "Jet Fuel", "Drops a pad; allies within 80 px refill jets 3× faster."],
+    ["pad_crew", "Pad Crew", "Drops boost pads on both the north and south lanes."],
+  ],
+};
+export const DEFAULT_ABILITY = Object.fromEntries(Object.entries(ABILITIES).map(([k, v]) => [k, v[0][0]]));
+const MODS = {
+  sprint: { spd: 1.12 }, second_wind: { resp: -2 }, knockout: { push: 1.6 }, armored: { hp: 1.3, spd: 0.92 },
+  anchor: { hp: 1.2, pushIn: 0.3 }, heavy_round: { dmg: 1.35, int: 1.2 }, long_barrel: { rng: 1.25 },
+  cluster: { splash: 1.5, dmg: 0.85 }, rapid_battery: { int: 0.65, dmg: 0.8 }, field_medic: { heal: 1.6, healInt: 0.5 },
+};
+const BASE_MODS = { hp: 1, spd: 1, rng: 1, int: 1, dmg: 1, push: 1, splash: 1, pushIn: 1, resp: 0, heal: 1, healInt: 1 };
+
 export const SHOP_UNITS = ["dasher", "breacher", "bulwark", "warden", "interceptor", "lancer", "arcwright", "rigger"];
 export const STATIC = new Set(["turret", "mortar", "sentry"]);
 export const NOCARRY = new Set(["titan", "turret", "mortar", "sentry"]);
@@ -128,6 +187,20 @@ export class GameMap {
     this.ramp = new Uint8Array(GW * GH);
     this.special = new Map();
     this.build();
+    // cells that touch a wall or a cliff face cost a little more, so paths keep off corners
+    this.pen = new Float32Array(GW * GH);
+    for (let i = 0; i < GW * GH; i++) {
+      if (this.lv[i] === WALL) continue;
+      const r = Math.floor(i / GW), c = i % GW;
+      let blocked = 0;
+      for (const [dr, dc] of NB8) {
+        const rr = r + dr, cc = c + dc;
+        if (rr < 0 || rr >= GH || cc < 0 || cc >= GW) continue;
+        const b = rr * GW + cc;
+        if (!this.edgeOk(i, b, false) && !this.edgeOk(b, i, false)) blocked++;
+      }
+      this.pen[i] = blocked ? 0.35 + 0.08 * blocked : 0;
+    }
     this.nb = [];
     this.rev = Array.from({ length: GW * GH }, () => []);
     for (let i = 0; i < GW * GH; i++) {
@@ -208,7 +281,7 @@ export class GameMap {
         if (!this.edgeOk(a, (r + dr) * GW + c) || !this.edgeOk(a, r * GW + c + dc)) continue;
       }
       const kind = this.edgeOk(a, b);
-      if (kind) out.push([b, kind, dr && dc ? 1.414 : 1]);
+      if (kind) out.push([b, kind, (dr && dc ? 1.414 : 1) + this.pen[b]]);
     }
     const sp = this.special.get(a);
     if (sp) for (const [b, kind] of sp) if (Math.abs(Math.floor(b / GW) - r) > 1) out.push([b, kind, 2]);
@@ -235,6 +308,25 @@ export class GameMap {
     }
     this.fields.set(key, f);
     return f;
+  }
+
+  /** True if a body of radius r can slide in a straight line from (x0,y0) to (x1,y1) on walk/drop edges. */
+  clearLine(x0, y0, x1, y1, r) {
+    const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy);
+    if (L < 1) return true;
+    const px = -dy / L, py = dx / L;
+    const n = Math.ceil(L / 4);
+    for (const o of [0, r, -r]) {
+      let prev = this.cellOf(x0 + px * o, y0 + py * o);
+      if (o && prev !== this.cellOf(x0, y0) && !this.edgeOk(this.cellOf(x0, y0), prev, false)) return false;
+      for (let i = 1; i <= n; i++) {
+        const cell = this.cellOf(x0 + (dx * i) / n + px * o, y0 + (dy * i) / n + py * o);
+        if (cell === prev) continue;
+        if (!this.edgeOk(prev, cell, false)) return false;
+        prev = cell;
+      }
+    }
+    return true;
   }
 
   walkableGoal(x, y) {
@@ -282,10 +374,13 @@ class MinHeap {
 // ── entities ─────────────────────────────────────────────────
 let UID = 0;
 export class Unit {
-  constructor({ team, cls, order = "hold", route = "north", star = 1, gear = 0, home = null, uid = null, lane = null }) {
+  constructor({ team, cls, order = "hold", route = "north", star = 1, gear = 0, home = null, uid = null, lane = null, ab = null }) {
     this.uid = uid ?? `${team[0]}_${cls}${++UID}`;
     this.team = team; this.cls = cls; this.order = order; this.route = route;
     this.star = star; this.gear = gear; this.lane = lane;
+    this.ab = ab ?? DEFAULT_ABILITY[cls] ?? null;
+    this.m = { ...BASE_MODS, ...(MODS[this.ab] || {}) };
+    this.markedUntil = 0;
     this.home = home ?? mirror(CFG.spawn, team);
     this.x = this.home[0]; this.y = this.home[1];
     this.vx = 0; this.vy = 0;
@@ -341,11 +436,11 @@ export class Battle {
     this.over = false;
     this.orb = { red: new Unit({ team: "red", cls: "sentry", order: "static", uid: "r_orbital" }), blue: new Unit({ team: "blue", cls: "sentry", order: "static", uid: "b_orbital" }) };
     for (const u of units) {
-      u.hp = u.maxhp = UNITS[u.cls].hp * STAR[u.star] * (1 + 0.25 * u.gear);
+      u.hp = u.maxhp = UNITS[u.cls].hp * STAR[u.star] * (1 + 0.25 * u.gear) * u.m.hp;
       u.alive = true; u.carrying = false; u.phaseUsed = false; u.wp = 0; u.escape = false; u.escapeWp = 0;
       u.energy = this.tactics[u.team] === "overclock" ? 150 : 100;
       u.cd = this.rng.uniform(0, 0.5); u.sigCd = this.rng.uniform(0, 2); u.tether = null;
-      u.vx = u.vy = 0; u.spdMult = 1; u.shots = 0; u.lastPad = -1;
+      u.vx = u.vy = 0; u.spdMult = u.m.spd; u.shots = 0; u.lastPad = -1; u.markedUntil = 0;
       u.face = u.team === "red" ? 0 : Math.PI;
       u.stats = { dmg: 0, kills: 0, deaths: 0, grabs: 0, caps: 0, returns: 0, top: 0 };
       if (u.order === "flank") {
@@ -357,7 +452,7 @@ export class Battle {
       }
     }
     for (const [team, c] of Object.entries(this.callins)) {
-      if (c === "speed_field") for (const u of units) if (u.team === team && !u.isStatic) u.spdMult = CFG.speedField;
+      if (c === "speed_field") for (const u of units) if (u.team === team && !u.isStatic) u.spdMult *= CFG.speedField;
     }
     for (const p of extraPads) this.pads.push(p.slice(0, 3));
     for (const [x, y, r] of pools) this.fields.push({ kind: "tar", x, y, r, until: 1e9, team: null });
@@ -368,9 +463,11 @@ export class Battle {
       }
     }
     for (const u of units) {
-      if (u.cls === "rigger") {
-        const [x, y] = mirror([380, u.route !== "south" ? 175 : 395], u.team);
-        this.pads.push([x, y, u.team === "red" ? 1 : -1]);
+      if (u.cls !== "rigger" || u.ab === "field_medic") continue;
+      const lanes = u.ab === "pad_crew" ? [175, 395] : [u.route !== "south" ? 175 : 395];
+      for (const ly of lanes) {
+        const [x, y] = mirror([380, ly], u.team);
+        if (!this.pads.some((p) => p[0] === x && p[1] === y)) this.pads.push([x, y, u.team === "red" ? 1 : -1]);
       }
     }
     this.padUsed = new Map();
@@ -519,6 +616,22 @@ export class Battle {
       }
       else {
         [tx, ty] = map.center(best);
+        if (bk === "walk" || bk === "drop") {
+          // look ahead down the path and aim at the farthest cell we can reach in a straight, clear line
+          let c = best;
+          for (let k = 0; k < 4; k++) {
+            let nb2 = -1, nd = 1e18;
+            for (const [b, kind, w] of map.nb[c]) {
+              if (kind !== "walk" && kind !== "drop") continue;
+              const dd = field[b] + w;
+              if (dd < nd) { nd = dd; nb2 = b; }
+            }
+            if (nb2 < 0 || field[nb2] >= field[c]) break;
+            const [cx2, cy2] = map.center(nb2);
+            if (!map.clearLine(u.x, u.y, cx2, cy2, u.rad * 1.0)) break;
+            c = nb2; tx = cx2; ty = cy2;
+          }
+        }
         if (bk === "jet1" || bk === "jet2" || bk === "vent") {
           const need = bk === "jet1" ? 30 : bk === "jet2" ? 60 : 0;
           const [cx, cy] = map.center(cur);
@@ -638,6 +751,7 @@ export class Battle {
     if (a !== b) {
       const kind = map.edgeOk(a, b, false);
       if (!kind) {
+        this.bumps = (this.bumps || 0) + 1; // wall-bump counter for path checks
         const b1 = map.cellOf(nx, u.y), b2 = map.cellOf(u.x, ny);
         if (b1 === a || map.edgeOk(a, b1, false)) { ny = u.y; u.vy *= -0.2; }
         else if (b2 === a || map.edgeOk(a, b2, false)) { nx = u.x; u.vx *= -0.2; }
@@ -652,10 +766,17 @@ export class Battle {
       }
     }
     u.x = Math.min(MW - 4, Math.max(4, nx)); u.y = Math.min(MH - 4, Math.max(4, ny));
-    u.energy = Math.min(this.tactics[u.team] === "overclock" ? 150 : 100, u.energy + 20 * DT);
+    // keep the body off walls and cliff faces: ease away from any blocked cell the body overlaps
+    const here = map.cellOf(u.x, u.y), rr = u.rad * 0.8;
+    for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const c2 = map.cellOf(u.x + ox * rr, u.y + oy * rr);
+      if (c2 !== here && !map.edgeOk(here, c2, false)) this.nudge(u, -ox * 40 * DT, -oy * 40 * DT);
+    }
+    const fuel = this.units.some((v) => v.alive && v.team === u.team && v.ab === "jet_fuel" && v !== u && hypot(v.x - u.x, v.y - u.y) < 80) ? 3 : 1;
+    u.energy = Math.min(this.tactics[u.team] === "overclock" ? 150 : 100, u.energy + 20 * fuel * DT);
     if (u.speed() > 2) u.face = Math.atan2(u.vy, u.vx);
     u.stats.top = Math.max(u.stats.top, u.speed() / u.base);
-    if (u.cls === "breacher" && (u.order === "raid" || u.order === "flank") && t > u.sigCd && u.speed() < u.base * 1.6 && d > 60) {
+    if (u.ab === "blast_jump" && (u.order === "raid" || u.order === "flank") && t > u.sigCd && u.speed() < u.base * 1.6 && d > 60) {
       const s = u.speed() || 1;
       u.vx += (u.vx / s) * 90; u.vy += (u.vy / s) * 90;
       u.sigCd = t + 6;
@@ -739,18 +860,18 @@ export class Battle {
       if (hurt.length) {
         hurt.sort((a, b) => a.hp / a.maxhp - b.hp / b.maxhp);
         this.fire(u, hurt[0], "canister", true);
-        u.cd = t + ud.interval;
+        u.cd = t + ud.interval * u.m.healInt;
         return;
       }
     }
-    const tgt = this.pickTarget(u, ud.range);
+    const tgt = this.pickTarget(u, ud.range * u.m.rng);
     if (!tgt) return;
     const lobbed = WEAPONS[ud.weapon][5];
     let alt = Math.max(this.map.levelAt(u.x, u.y), this.map.levelAt(tgt.x, tgt.y));
     alt = (alt !== WALL ? alt : 1) + 0.5;
     if (!lobbed && !this.los(u.x, u.y, tgt.x, tgt.y, alt)) return;
     this.fire(u, tgt, ud.weapon);
-    u.cd = t + ud.interval;
+    u.cd = t + ud.interval * u.m.int;
   }
 
   runCallins() {
@@ -801,7 +922,17 @@ export class Battle {
         u.sigCd = t + 5;
         this.emit("stomp", { unit: u.uid, team: u.team, x: u.x, y: u.y });
       }
-    } else if (u.cls === "bulwark") {
+    } else if (u.ab === "shockwave") {
+      const near = this.enemies(u).filter((v) => !v.isStatic && hypot(v.x - u.x, v.y - u.y) < 50);
+      if (near.length) {
+        for (const v of near) {
+          const d = hypot(v.x - u.x, v.y - u.y);
+          this.damage(v, 8, u, 160, (v.x - u.x) / Math.max(d, 1), (v.y - u.y) / Math.max(d, 1));
+        }
+        this.emit("stomp", { unit: u.uid, team: u.team, x: u.x, y: u.y });
+        u.sigCd = t + 9;
+      }
+    } else if (u.ab === "repulsor_bash") {
       for (const v of this.enemies(u)) {
         const d = hypot(v.x - u.x, v.y - u.y);
         if (d < 40) {
@@ -811,21 +942,23 @@ export class Battle {
           return;
         }
       }
-    } else if (u.cls === "warden") {
+    } else if (u.cls === "warden" && u.ab !== "shard_storm") {
       const c = this.enemies(u).filter((v) => hypot(v.x - u.x, v.y - u.y) < 130 && (v.carrying || v.order === "raid" || v.order === "flank"));
       if (c.length) {
         c.sort((a, b) => (b.carrying * 1000 + b.speed()) - (a.carrying * 1000 + a.speed()));
         const v = c[0];
-        this.fields.push({ kind: "well", x: v.x + v.vx * 0.6, y: v.y + v.vy * 0.6, r: 48, until: t + 5, team: u.team });
-        u.sigCd = t + 12;
+        const [kind, r, dur, cd] = u.ab === "stasis_field" ? ["stasis", 56, 6, 10] : u.ab === "quick_wells" ? ["well", 36, 3, 6] : ["well", 48, 5, 12];
+        this.fields.push({ kind, x: v.x + v.vx * 0.6, y: v.y + v.vy * 0.6, r, until: t + dur, team: u.team });
+        u.sigCd = t + cd;
         this.emit("well", { unit: u.uid, team: u.team, x: v.x, y: v.y });
       }
-    } else if (u.cls === "interceptor") {
-      const c = this.enemies(u).filter((v) => hypot(v.x - u.x, v.y - u.y) < 120 && (v.carrying || v.speed() > v.base * 1.3));
+    } else if (u.ab === "tether" || u.ab === "long_leash") {
+      const reach = u.ab === "long_leash" ? 170 : 120;
+      const c = this.enemies(u).filter((v) => hypot(v.x - u.x, v.y - u.y) < reach && (v.carrying || v.speed() > v.base * 1.3));
       if (c.length) {
         const v = c.find((x) => x.carrying) || c[0];
         this.fire(u, v, "tether");
-        u.sigCd = t + 9;
+        u.sigCd = t + (u.ab === "long_leash" ? 12 : 9);
       }
     }
   }
@@ -833,7 +966,7 @@ export class Battle {
   fire(u, tgt, wpn, heal = false) {
     const [spd, , dmg, splash, push, lobbed, pellets] = WEAPONS[wpn];
     const ud = UNITS[u.cls];
-    const mult = STAR[u.star] * (1 + 0.15 * u.gear);
+    const mult = STAR[u.star] * (1 + 0.15 * u.gear) * (heal ? u.m.heal : u.m.dmg);
     u.face = Math.atan2(tgt.y - u.y, tgt.x - u.x);
     if (lobbed) {
       let tf = Math.max(0.3, hypot(tgt.x - u.x, tgt.y - u.y) / spd);
@@ -846,8 +979,9 @@ export class Battle {
       px += this.rng.gauss(0, err); py += this.rng.gauss(0, err);
       u.shots++;
       let special = "", p = push;
-      if (u.cls === "arcwright" && u.shots % 3 === 0) { special = "concussion"; p = 160; }
-      this.shots.push({ team: u.team, fam: wpn, owner: u, x: u.x, y: u.y, sx: u.x, sy: u.y, vx: (px - u.x) / tf, vy: (py - u.y) / tf, alt: 1, t: 0, tmax: tf, lobbed: true, tx: px, ty: py, dmg: (heal ? -20 : dmg) * mult, push: p, splash, special });
+      if (u.ab === "concussion_shell" && u.shots % 3 === 0) { special = "concussion"; p = 160; }
+      if (u.ab === "tar_shell" && u.shots % 3 === 0) special = "tar";
+      this.shots.push({ team: u.team, fam: wpn, owner: u, x: u.x, y: u.y, sx: u.x, sy: u.y, vx: (px - u.x) / tf, vy: (py - u.y) / tf, alt: 1, t: 0, tmax: tf, lobbed: true, tx: px, ty: py, dmg: (heal ? -20 : dmg) * mult, push: p * u.m.push, splash: splash * u.m.splash, special });
       this.emit("unit_attack", { unit: u.uid, team: u.team, cls: u.cls, x: u.x, y: u.y, wpn });
       return;
     }
@@ -869,16 +1003,19 @@ export class Battle {
     u.shots++;
     const tl = this.map.levelAt(tgt.x, tgt.y), ul = this.map.levelAt(u.x, u.y);
     const alt = Math.max(ul !== WALL ? ul : 1, tl !== WALL ? tl : 1) + 0.5;
-    for (let k = 0; k < pellets; k++) {
-      const a2 = ang + ((this.rng.gauss(0, ud.aim) + (k - (pellets - 1) / 2) * (wpn === "shard" ? 6 : 0)) * Math.PI) / 180;
+    const nPel = pellets + (u.ab === "shard_storm" ? 2 : 0);
+    for (let k = 0; k < nPel; k++) {
+      const a2 = ang + ((this.rng.gauss(0, ud.aim) + (k - (nPel - 1) / 2) * (wpn === "shard" ? 6 : 0)) * Math.PI) / 180;
       let spec = "";
       if (wpn === "tether") spec = "tether";
-      else if (u.cls === "lancer" && u.shots % 3 === 0) spec = "drag";
+      else if (u.ab === "drag_round" && u.shots % 3 === 0) spec = "drag";
+      else if (u.ab === "spotter") spec = "mark";
+      else if (u.ab === "snare_darts") spec = "snare";
       const back = wpn === "needle" ? k * 4 : 0;
       this.shots.push({
         team: u.team, fam: wpn, owner: u, x: u.x - Math.cos(a2) * back, y: u.y - Math.sin(a2) * back,
-        vx: Math.cos(a2) * spd, vy: Math.sin(a2) * spd, alt, t: 0, tmax: (wpn !== "tether" ? ud.range * 1.25 : 140) / spd,
-        lobbed: false, dmg: dmg * mult, push, splash, special: spec,
+        vx: Math.cos(a2) * spd, vy: Math.sin(a2) * spd, alt, t: 0, tmax: (wpn !== "tether" ? ud.range * u.m.rng * 1.25 : u.ab === "long_leash" ? 190 : 140) / spd,
+        lobbed: false, dmg: dmg * mult, push: push * u.m.push, splash: splash * u.m.splash, special: spec,
       });
     }
     this.emit("unit_attack", { unit: u.uid, team: u.team, cls: u.cls, x: u.x, y: u.y, wpn });
@@ -891,6 +1028,7 @@ export class Battle {
       s.x += s.vx * DT; s.y += s.vy * DT;
       if (s.lobbed) {
         if (s.t >= s.tmax) {
+          if (s.special === "tar") this.fields.push({ kind: "tar", x: s.x, y: s.y, r: 30, until: this.t + 5, team: s.team });
           this.splash(s);
           this.emit("explode", { x: s.x, y: s.y, r: s.splash, team: s.team, fam: s.fam, heal: s.dmg < 0 });
           continue;
@@ -907,13 +1045,15 @@ export class Battle {
       }
       if (hit) {
         if (s.special === "tether") {
-          hit.tether = { src: s.owner, until: this.t + 2.5 };
+          hit.tether = { src: s.owner, until: this.t + (s.owner.ab === "long_leash" ? 4 : 2.5) };
           this.emit("tether", { unit: s.owner.uid, team: s.team, target: hit.uid, carrier: hit.carrying, x: hit.x, y: hit.y });
           this.damage(hit, s.dmg, s.owner, 0);
           continue;
         }
         const sp = hypot(s.vx, s.vy);
         this.damage(hit, s.dmg, s.owner, s.push, s.vx / sp, s.vy / sp);
+        if (s.special === "mark") hit.markedUntil = this.t + 3;
+        if (s.special === "snare") { hit.vx *= 0.85; hit.vy *= 0.85; }
         if (s.special === "drag") {
           hit.vx *= 0.6; hit.vy *= 0.6;
           this.emit("drag", { unit: s.owner.uid, team: s.team, target: hit.uid, x: hit.x, y: hit.y });
@@ -948,12 +1088,17 @@ export class Battle {
   damage(v, dmg, src, push = 0, px = 0, py = 0) {
     if (!v.alive) return;
     if (v.isStatic) push = 0;
-    if (v.carrying && v.cls === "dasher" && !v.phaseUsed && dmg > 0) {
+    if (v.carrying && v.ab === "phase_skin" && !v.phaseUsed && dmg > 0) {
       v.phaseUsed = true;
       this.emit("phase", { unit: v.uid, team: v.team, x: v.x, y: v.y });
       return;
     }
     if (this.t < v.shieldUntil) dmg *= 0.5;
+    if (this.t < v.markedUntil) dmg *= 1.2;
+    if (src.ab === "demolition" && v.isStatic) dmg *= 1.6;
+    if (src.ab === "hunter" && v.carrying) dmg *= 1.4;
+    if (!v.isStatic && this.units.some((w) => w.alive && w.team === v.team && w.ab === "bodyguard" && w !== v && hypot(w.x - v.x, w.y - v.y) < 50)) dmg *= 0.75;
+    push *= v.m.pushIn;
     v.hp -= dmg;
     v.hurtT = this.t;
     src.stats.dmg += dmg;
@@ -976,7 +1121,7 @@ export class Battle {
     src.stats.kills++;
     this.emit("unit_death", { unit: src.uid, team: v.team, target: v.uid, carrier: v.carrying, x: v.x, y: v.y, cls: v.cls });
     if (v.carrying) this.dropFlag(v, false, src);
-    v.respawnAt = this.t + CFG.respawnBase + CFG.respawnPerCap * this.matchCaps[enemyOf(v.team)] + (v.order === "flank" ? CFG.podRedeployExtra : 0);
+    v.respawnAt = this.t + CFG.respawnBase + CFG.respawnPerCap * this.matchCaps[enemyOf(v.team)] + (v.order === "flank" ? CFG.podRedeployExtra : 0) + v.m.resp;
     if (v.cls === "titan") v.respawnAt = this.t + CFG.titanRespawn;
     if (v.isStatic) v.respawnAt = 1e9;
     v.tether = null;
@@ -1042,6 +1187,7 @@ export class Battle {
           u.escape = false; u.escapeWp = 0;
           const near = this.enemies(u).filter((v) => !v.isStatic && hypot(v.x - u.x, v.y - u.y) < 170);
           u.escape = near.length >= 2;
+          if (u.ab === "slick") this.fields.push({ kind: "stasis", x: u.x, y: u.y, r: 34, until: this.t + 3, team: u.team });
           this.emit("flag_pickup", { unit: u.uid, team: u.team, flagTeam: team, speed: Math.round((u.speed() / u.base) * 100) / 100, x: u.x, y: u.y, escape: u.escape });
           break;
         }

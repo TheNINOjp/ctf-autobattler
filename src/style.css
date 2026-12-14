@@ -12,7 +12,7 @@ button:hover:not(:disabled) { background: #383249; }
 button:disabled { opacity: 0.4; cursor: default; }
 button.primary { background: var(--teal); color: #0d1a17; border-color: var(--teal); font-weight: 700; }
 button.primary:hover:not(:disabled) { background: #7bffe3; }
-button.on { background: #f2eef7; color: #15131d; border-color: #f2eef7; }
+button.on, button.on:hover:not(:disabled) { background: #f2eef7; color: #15131d; border-color: #f2eef7; }
 .red { color: var(--red); } .blue { color: var(--blue); } .gold { color: var(--gold); } .dim { color: var(--dim); }
 
 #app { position: fixed; inset: 0; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
@@ -80,6 +80,21 @@ table.stats { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 table.stats td, table.stats th { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: left; }
 table.stats th { color: var(--dim); font-weight: 500; }
 kbd { background: #2a2636; border: 1px solid #423b55; border-radius: 4px; padding: 0 4px; font-size: 12px; }
+
+/* pre-match setup */
+.card-modal.setup { max-width: 900px; }
+.abgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.abrow { display: flex; gap: 8px; background: var(--panel2); border: 2px solid var(--line); border-radius: 12px; padding: 6px 8px; align-items: center; }
+.abrow .who { display: flex; flex-direction: column; align-items: center; width: 64px; flex: none; text-align: center; }
+.abrow .who canvas { width: 52px; height: 52px; }
+.abrow .who b { font-size: 12.5px; display: block; } .abrow .who small { font-size: 10px; color: var(--dim); display: block; }
+.abrow .abs { flex: 1; min-width: 0; }
+.abrow .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.abrow .opts button { padding: 3px 6px; font-size: 12px; border-radius: 8px; }
+.abtx { font-size: 11.5px; color: var(--dim); margin-top: 4px; min-height: 2.5em; }
+.card-modal.setup .row { position: sticky; bottom: -18px; background: var(--panel); padding: 8px 0 4px; margin-bottom: -4px; }
+#pop .acts button.up { background: #3a3018; border-color: var(--gold); color: var(--gold); font-weight: 700; }
+#pop .sig b { color: var(--text); }
 
 /* roguelike card pick */
 .pick-title { text-align: center; font-size: 22px; font-weight: 700; margin: 0 0 2px; text-shadow: 0 2px 0 #000; }
@@ -181,6 +196,10 @@ kbd { background: #2a2636; border: 1px solid #423b55; border-radius: 4px; paddin
   .pick-title { font-size: 17px; } .pick-sub { font-size: 11.5px; margin-bottom: 8px; }
   .card-modal { padding: 12px 14px; } .card-modal h2 { font-size: 20px; }
   .speed button { padding: 4px 8px; }
-  #pop { min-width: 150px; padding: 6px 8px; } #pop .sig { display: none; }
+  #pop { min-width: 150px; padding: 6px 8px; } #pop .sig { font-size: 10.5px; }
+  .abgrid { gap: 5px; } .abrow { padding: 4px 6px; gap: 6px; } .abrow .who { width: 48px; } .abrow .who canvas { width: 36px; height: 36px; }
+  .abrow .who b { font-size: 10.5px; } .abrow .opts { grid-template-columns: repeat(4, 1fr); gap: 3px; } .abrow .opts button { font-size: 9.5px; padding: 2px 3px; line-height: 1.1; } .abtx { font-size: 10px; min-height: 0; }
+  .card-modal.setup h2 { font-size: 17px; margin: 0; } .card-modal.setup .note { display: none; } .card-modal .row { margin-top: 6px; }
 }
 @media (max-height: 400px) { .pick-sub { display: none; } .cards { gap: 8px; } .rcard { width: 160px; } .rcard .tx { font-size: 10.5px; } }
+#bar:empty { display: none; }

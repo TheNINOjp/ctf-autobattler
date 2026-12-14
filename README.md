@@ -20,7 +20,11 @@ node scripts/sim-check.mjs 20   # headless AI-vs-AI matches with the real game c
   teleporter, or Defend). Raiders in a lane raid it, anyone else escorts there, the teleporter (max 2) drops units
   by pod into the enemy Gulch, Defend holds the flag, and Lancer and Arcwright overwatch from Defend or the High road.
   Tap a card to drop it in a sensible spot. Placed units stay on the field between rounds: drag to move, drag onto
-  the bar to sell (full refund), tap for gear (2, +1 each time) and promote ★★ to ★★★ (6).
+  the bar to sell (full refund), tap to upgrade ★ → ★★ (2× cost, min 2) → ★★★ (3× cost, min 4). No merging, and
+  the squad cap is 8, so a swarm of cheap units is a real option.
+- **Squad setup:** before the match you pick one of four abilities for each unit type (`ABILITIES` in `sim.js`).
+- **Characters:** units are drawn as people with class-specific hair, hats and gear, plus a role badge (Raider,
+  Guard, Sniper, Artillery, Support, Siege) over each one.
 - **Roguelike cards:** each round both players choose from the same three free cards, one tactic (Overclock,
   Slipstream, Early Drop, Static Ground), one call-in (Lane Strike, Supply Drop, Speed Field) and one building
   (Turret, Base Mortar, Boost Pad, Gulch Bridge; buildings stay all match). Sudden Flag deals three tactics or

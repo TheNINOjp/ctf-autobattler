@@ -12,6 +12,7 @@ for (let i = 0; i < N; i++) {
   m.players.red.human = false; m.players.red.style = red;
   while (!m.winner) {
     m.nextRound();
+    if (m.round === 1) m.players.red.aiSetup();
     if (!m.sudden) m.players.red.aiPlan(m.pool, m.round); else m.players.red.aiZones();
     m.players.red.aiPickCard(m.cards);
     const b = m.makeBattle(() => {});

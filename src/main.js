@@ -6,10 +6,10 @@ import { AudioManager } from "./audio/AudioManager.js";
 import { AUDIO_MANIFEST } from "./audio/manifest.js";
 import audioFiles from "virtual:audio-files";
 import { synth } from "./audio/synth.js";
-import { DT, UNITS, CFG, MW, ROUTES, POD, mirror, GameMap, BASE_PADS, RADIUS, STATIC } from "./game/sim.js";
-import { Match, AI_STYLES, BOARD_MAX, TITAN, PROMOTE_COST, gearCost, ZONES, roleFor, CARDS, TYPE_NAME, isRaider } from "./game/match.js";
+import { DT, UNITS, CFG, MW, ROUTES, POD, mirror, GameMap, BASE_PADS, RADIUS, STATIC, ABILITIES, SHOP_UNITS } from "./game/sim.js";
+import { Match, AI_STYLES, BOARD_MAX, TITAN, upgradeCost, ZONES, roleFor, CARDS, TYPE_NAME, isRaider } from "./game/match.js";
 import { Renderer, TEAM, PAL, hexA, drawPlanUnit } from "./render/renderer.js";
-import { portrait, bodyHeight } from "./render/sprites.js";
+import { portrait, bodyHeight, ROLE, ROLE_NAME } from "./render/sprites.js";
 
 // ── static info ──────────────────────────────────────────────
 const INFO = {
@@ -74,7 +74,38 @@ const ai = () => match.players.blue;
 function newMatch(aiStyle) {
   const style = aiStyle === "random" ? AI_STYLES[Math.floor(Math.random() * AI_STYLES.length)] : aiStyle;
   match = new Match({ aiStyle: style });
-  startPlan();
+  phase = "setup";
+  renderBar();
+  updateHud();
+  showSetup();
+}
+
+const abilityOf = (team, cls) => {
+  const k = match.players[team].abilities[cls];
+  const a = ABILITIES[cls]?.find(([key]) => key === k);
+  return a ? { key: a[0], name: a[1], text: a[2] } : null;
+};
+
+// ── pre-match setup: one ability out of four for each unit type ──
+function showSetup() {
+  const p = me();
+  const rows = SHOP_UNITS.map((cls) => {
+    const sel = p.abilities[cls];
+    const cur = ABILITIES[cls].find(([k]) => k === sel);
+    return h("div", { class: "abrow" },
+      h("div", { class: "who" }, h("canvas", { "data-cls": cls }), h("div", {}, h("b", {}, INFO[cls].name), h("small", {}, ROLE_NAME[ROLE[cls]]))),
+      h("div", { class: "abs" },
+        h("div", { class: "opts" }, ABILITIES[cls].map(([k, name, text]) => h("button", { class: k === sel ? "on" : "", title: text, onclick: () => { p.setAbility(cls, k); sound("ui_click"); showSetup(); } }, name))),
+        h("div", { class: "abtx" }, cur[2])));
+  });
+  modal("setup",
+    h("h2", {}, "Squad setup"),
+    h("p", { class: "note" }, `Pick one ability for each unit type. It applies to every copy you field this match. The ${ai().style} drafter is picking theirs now.`),
+    h("div", { class: "abgrid" }, rows),
+    h("div", { class: "row" },
+      h("button", { onclick: () => { for (const cls of SHOP_UNITS) { const l = ABILITIES[cls]; p.setAbility(cls, l[Math.floor(Math.random() * l.length)][0]); } showSetup(); } }, "Randomize"),
+      h("button", { class: "primary", onclick: () => { sound("ui_click"); startPlan(); } }, "Start match")));
+  requestAnimationFrame(() => { for (const c of $("modal").querySelectorAll("canvas[data-cls]")) portrait(c, c.dataset.cls); });
 }
 
 function startPlan() {
@@ -292,10 +323,7 @@ function drawPlanOverlay(g) {
       const lift = drag && drag.moved && drag.kind === "unit" && drag.id === b.id;
       const H = drawPlanUnit(g, b.cls, team, x, y, { star: b.star, alpha: lift ? 0.25 : 1, ring: sel === b.id ? "#ffffff" : null });
       const rad = RADIUS[UNITS[b.cls].weight];
-      const bits = [];
-      if (b.star === 1 && b.copies > 1) bits.push(`${b.copies}/3`);
-      if (b.gear) bits.push(`+${b.gear}`);
-      if (bits.length) label(g, x, y + rad * 0.7 + 8, bits.join(" "), b.gear ? PAL.teal : "#d6d0e0", 8);
+      if (team === "red" && phase === "plan" && !match.sudden && me().canUpgrade(b)) label(g, x + 9, y + rad * 0.7 - H - 6, "▲", PAL.gold, 9);
       void H;
     }
     if (p.titan) drawPlanUnit(g, "titan", team, ...mirror([150, 285], team), {});
@@ -326,12 +354,12 @@ function updateHud() {
   const sr = match ? match.score.red + (live ? battle.caps.red : 0) : 0;
   const sb = match ? match.score.blue + (live ? battle.caps.blue : 0) : 0;
   pips($("pips-red"), sr); pips($("pips-blue"), sb);
-  setText($("round-label"), match ? (match.sudden ? "SUDDEN FLAG" : `ROUND ${match.round}`) : "BANNER RUSH");
+  setText($("round-label"), match && match.round ? (match.sudden ? "SUDDEN FLAG" : `ROUND ${match.round}`) : "BANNER RUSH");
   let clock = "";
   if (live) {
     const t = battle.sudden ? battle.t : Math.max(0, CFG.battleLen - battle.t);
     clock = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
-  } else clock = { title: "", plan: "PLAN", reveal: "REVEAL", recap: "DONE", over: "FINAL" }[phase] ?? "";
+  } else clock = { title: "", setup: "SETUP", plan: "PLAN", reveal: "REVEAL", recap: "DONE", over: "FINAL" }[phase] ?? "";
   setText($("clock"), clock);
   const fr = $("flag-red"), fb = $("flag-blue");
   if (live) {
@@ -367,7 +395,7 @@ function closeModal() { $("modal").hidden = true; }
 function renderBar() {
   const bar = $("bar");
   bar.replaceChildren();
-  if (!match) return;
+  if (!match || phase === "setup") return;
   if (phase === "plan") bar.append(...planBar());
   else if (phase === "reveal") bar.append(...revealBar());
   else bar.append(...battleBar());
@@ -391,10 +419,10 @@ function planBar() {
       if (!k) return h("div", { class: "ucard empty" }, h("div", { class: "nm" }, ""));
       const u = UNITS[k];
       const can = p.canBuy(i);
-      const have = p.board.find((b) => b.cls === k && b.star === 1);
-      const el = h("div", { class: `ucard ${can ? "" : "cant"}`, title: `${INFO[k].name} (${INFO[k].role}), ${u.cost} gold\nHP ${u.hp} · speed ${Math.round(u.speed * CFG.speedScale)} · ${u.weight}\nRange ${u.range} px\n${INFO[k].sig}` },
+      const have = p.board.filter((b) => b.cls === k).length;
+      const el = h("div", { class: `ucard ${can ? "" : "cant"}`, title: `${INFO[k].name} (${INFO[k].role}), ${u.cost} gold\nHP ${u.hp} · speed ${Math.round(u.speed * CFG.speedScale)} · ${u.weight}\nRange ${u.range} px\nYour ability: ${abilityOf("red", k)?.name}. ${abilityOf("red", k)?.text}` },
         h("span", { class: "cost" }, u.cost),
-        have && h("span", { class: "tag" }, have.copies === 2 ? "★★!" : `${have.copies}/3`),
+        have > 0 && h("span", { class: "tag" }, `×${have}`),
         h("canvas", { "data-cls": k }),
         h("div", { class: "nm" }, INFO[k].name), h("div", { class: "role" }, INFO[k].role));
       el.addEventListener("pointerdown", (e) => beginDrag(e, el, { kind: "shop", i, cls: k, ok: can }));
@@ -422,9 +450,17 @@ function planBar() {
   return out;
 }
 
+function showEnemyAbilities() {
+  const used = [...new Set(ai().board.map((b) => b.cls))];
+  modal("",
+    h("h2", {}, "Enemy abilities"),
+    h("ul", {}, used.map((cls) => { const a = abilityOf("blue", cls); return h("li", {}, h("b", {}, `${INFO[cls].name}: ${a.name}`), `. ${a.text}`); })),
+    h("div", { class: "row" }, h("button", { class: "primary", onclick: closeModal }, "OK")));
+}
 function revealBar() {
   return [
     h("div", { class: "mycard vs" }, cardChip("red"), cardChip("blue")),
+    h("div", { class: "mycard" }, h("div", { class: "c", onclick: showEnemyAbilities }, "Enemy abilities")),
     h("div", { class: "grow" }),
     h("div", { class: "wallet" }, h("div", { class: "gold-box" }, h("div", { class: "gold-amt" }, h("i"), me().gold), h("div", { class: "gold-sub" }, `vs ${ai().style} drafter`)),
       h("button", { class: "primary", onclick: startBattle }, "Start battle")),
@@ -487,7 +523,7 @@ function moveDrag(x, y) {
   } else if (drag.overMap && drag.kind === "titan") text = drag.ok ? "Titan: sieges the enemy base" : "";
   if (drag.sell) {
     const b = me().board.find((v) => v.id === drag.id);
-    text = `Sell for ${UNITS[b.cls].cost * (b.star === 1 ? b.copies : 3)} gold`;
+    text = `Sell for ${b.spent} gold`;
   }
   const sp = ghost.querySelector("span");
   sp.textContent = text; sp.className = drag.sell ? "sell" : "";
@@ -527,15 +563,14 @@ function tryBuy(d, zone) {
   const p = me();
   if (!d.ok) {
     const k = d.cls;
-    banner(UNITS[k].cost > p.gold ? "Not enough gold" : `Squad is full (${BOARD_MAX}). Sell a unit or buy a copy to merge.`, 2000);
+    banner(UNITS[k].cost > p.gold ? "Not enough gold" : `Squad is full (${BOARD_MAX}). Sell a unit, or upgrade the ones you have.`, 2000);
     return;
   }
   if (zone && !p.zoneOk(zone)) { banner("The flank teleporter holds 2 units", 2000); return; }
   const r = p.buy(d.i, zone);
   if (!r) return;
   sound("ui_click");
-  if (r.merged) banner(`3 copies: ${INFO[d.cls].name} is now ★★`, 2200);
-  else if (!zone) banner(`${INFO[d.cls].name} → ${ZONES[r.added.zone].label}. Drag it to move.`, 2000);
+  if (!zone) banner(`${INFO[d.cls].name} → ${ZONES[r.added.zone].label}. Drag it to move.`, 2000);
   renderBar();
 }
 function tryTitan(d) {
@@ -574,16 +609,16 @@ function openPop(id) {
   if (!b) return closePop();
   const pop = $("pop");
   const sudden = match.sudden;
-  const refund = UNITS[b.cls].cost * (b.star === 1 ? b.copies : 3);
-  const gc = gearCost(p);
+  const refund = b.spent;
+  const uc = upgradeCost(b);
+  const ab = abilityOf("red", b.cls);
   pop.replaceChildren(
     h("button", { class: "x", onclick: closePop }, "×"),
-    h("div", { class: "nm" }, INFO[b.cls].name, h("span", { class: "stars" }, STAR(b.star)), b.star === 1 ? h("span", { class: "dim", style: "font-size:11px;margin-left:6px" }, `${b.copies}/3 copies`) : null),
-    h("div", { class: "role" }, roleFor(b.cls, b.zone).text, b.gear ? ` · +${b.gear} gear` : ""),
-    h("div", { class: "sig" }, INFO[b.cls].sig),
+    h("div", { class: "nm" }, INFO[b.cls].name, h("span", { class: "stars" }, STAR(b.star))),
+    h("div", { class: "role" }, roleFor(b.cls, b.zone).text),
+    ab && h("div", { class: "sig" }, h("b", {}, ab.name), ": ", ab.text),
     h("div", { class: "acts" },
-      !sudden && b.gear < 2 && h("button", { disabled: !p.canGear(b), title: "+25% HP, +15% damage", onclick: () => { p.buyGear(b.id); sound("ui_click"); openPop(id); renderBar(); } }, `Gear +1 · ${gc}g`),
-      !sudden && b.star === 2 && h("button", { disabled: !p.canPromote(b), title: "Promote to ★★★", onclick: () => { p.promote(b.id); sound("ui_click"); openPop(id); renderBar(); } }, `★★★ · ${PROMOTE_COST}g`),
+      !sudden && uc != null && h("button", { class: "up", disabled: !p.canUpgrade(b), title: "+60% HP and damage at ★★, +130% at ★★★", onclick: () => { p.upgrade(b.id); sound("ui_click"); openPop(id); renderBar(); } }, `Upgrade to ${STAR(b.star + 1)} · ${uc}g`),
       !sudden && h("button", { onclick: () => { p.sell(b.id, match.pool); sound("ui_click"); closePop(); renderBar(); } }, `Sell +${refund}g`)),
   );
   pop.hidden = false;
@@ -664,9 +699,10 @@ function showHelp() {
     h("h3", {}, "Each round"),
     h("ul", {},
       h("li", {}, "Pick one free card. Both teams choose from the same three: a tactic and a call-in last one round, a building stays all match."),
-      h("li", {}, "Drag units from the bar onto the map. Up to 5. Tap a card to drop it in a sensible spot. 3 copies merge into ★★."),
+      h("li", {}, `Before the match, pick one of four abilities for each unit type.`),
+      h("li", {}, `Drag units from the bar onto the map, up to ${BOARD_MAX}. Tap a card to drop it in a sensible spot. Go wide with lots of cheap units, or upgrade a few into ★★ and ★★★ (+60% / +130% HP and damage).`),
       h("li", {}, "Where you drop a unit is its job. Raiders (Dasher, Breacher) in a lane raid down it. Anyone else in a lane escorts raiders there. The flank teleporter (max 2) sends a unit by drop pod into the enemy Gulch. Defend holds your flag; Lancer and Arcwright overwatch from Defend or the High road."),
-      h("li", {}, "Units stay on the field between rounds. Drag them to change lanes, drag one onto the bar to sell it (full refund), or tap one for gear and promotion."),
+      h("li", {}, "Units stay on the field between rounds. Drag them to change lanes, drag one onto the bar to sell it (full refund), or tap one to upgrade it."),
       h("li", {}, `The Titan is the one special purchase: ${TITAN.cost} gold from round ${TITAN.fromRound}. It sieges the enemy base for the rest of the match.`),
       h("li", {}, "Ready, then Reveal shows the enemy squad and card. The battle plays itself for 60 seconds."),
     ),
@@ -678,7 +714,7 @@ function showHelp() {
     ),
     h("h3", {}, "Controls"),
     h("p", {}, h("kbd", {}, "Space"), " pause · ", h("kbd", {}, "1"), " ", h("kbd", {}, "2"), " ", h("kbd", {}, "3"), " speed · ", h("kbd", {}, "R"), " reroll · ", h("kbd", {}, "Enter"), " ready · ", h("kbd", {}, "M"), " mute"),
-    h("div", { class: "row" }, h("button", { class: "primary", onclick: () => (match ? (phase === "plan" && !me().card ? showCards() : closeModal()) : showTitle()) }, "Got it")),
+    h("div", { class: "row" }, h("button", { class: "primary", onclick: () => (match ? (phase === "setup" ? showSetup() : phase === "plan" && !me().card ? showCards() : closeModal()) : showTitle()) }, "Got it")),
   );
 }
 
