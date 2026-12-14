@@ -7,7 +7,7 @@ import { AUDIO_MANIFEST } from "./audio/manifest.js";
 import audioFiles from "virtual:audio-files";
 import { synth } from "./audio/synth.js";
 import { DT, UNITS, CFG, MW, ROUTES, POD, mirror, GameMap, BASE_PADS, RADIUS, STATIC, ABILITIES, SHOP_UNITS } from "./game/sim.js";
-import { Match, AI_STYLES, BOARD_MAX, TITAN, upgradeCost, ZONES, roleFor, CARDS, TYPE_NAME, isRaider } from "./game/match.js";
+import { Match, AI_STYLES, BOARD_MAX, BUILD_SPOTS, upgradeCost, ZONES, roleFor, CARDS, TYPE_NAME, isRaider } from "./game/match.js";
 import { Renderer, TEAM, PAL, hexA, drawPlanUnit } from "./render/renderer.js";
 import { portrait, bodyHeight, ROLE, ROLE_NAME } from "./render/sprites.js";
 
@@ -62,7 +62,7 @@ let previewBattle = null;
 let speed = 1, paused = false, acc = 0;
 let feed = [];
 let sel = null; // board id with the popover open
-let drag = null; // {kind: shop|unit|titan, i, id, cls, sx, sy, moved, zone, sell, overMap}
+let drag = null; // {kind: shop|unit, i, id, cls, sx, sy, moved, zone, sell, overMap}
 
 new ResizeObserver(() => R.resize()).observe(stage);
 window.addEventListener("resize", () => R.resize());
@@ -133,12 +133,13 @@ function pickCard(k) {
   sound("ui_click");
   if (CARDS[k].type === "building") refreshPreview();
   closeModal();
-  banner(`${CARDS[k].name}: ${CARDS[k].type === "building" ? "built" : "ready for this round"}`, 2200);
+  if (me().pendingBuild) banner(`Tap a glowing spot to place your ${CARDS[k].name}`, 3000);
+  else banner(`${CARDS[k].name}: ${CARDS[k].type === "building" ? "built" : "ready for this round"}`, 2200);
   renderBar();
 }
 
 function startReveal() {
-  if (!me().card || !me().board.length) return;
+  if (!me().card || me().pendingBuild || !me().board.length) return;
   sound("ui_click");
   phase = "reveal";
   closePop();
@@ -147,7 +148,7 @@ function startReveal() {
   renderBar();
   updateHud();
   const c = ai().card;
-  banner(`Enemy picked ${c ? CARDS[c].name : "nothing"}${ai().titan ? " · they have a Titan" : ""}`, 3200);
+  banner(`Enemy picked ${c ? CARDS[c].name : "nothing"}`, 3200);
 }
 
 function startBattle() {
@@ -279,7 +280,7 @@ function drawRoute(g, pts, color, dash) {
 }
 function drawPlanOverlay(g) {
   const showZones = phase === "plan";
-  const dragging = drag && drag.moved && drag.kind !== "titan";
+  const dragging = drag && drag.moved;
   const time = performance.now() / 1000;
   if (showZones) {
     const p = me();
@@ -304,6 +305,18 @@ function drawPlanOverlay(g) {
       g.restore();
     }
   }
+  if (phase === "plan" && me().pendingBuild) {
+    const kind = me().pendingBuild;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 5);
+    for (const i of me().freeSpots(kind)) {
+      const [x, y] = BUILD_SPOTS[kind][i];
+      g.save();
+      g.fillStyle = hexA(PAL.purple, 0.18 + 0.15 * pulse); g.strokeStyle = PAL.purple; g.lineWidth = 2.5; g.setLineDash([5, 4]);
+      g.beginPath(); g.arc(x, y, 16 + 3 * pulse, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.restore();
+      label(g, x, y + 1, kind === "pad" ? "»" : kind === "mortar" ? "◉" : "⌖", "#fff", 12);
+    }
+  }
   const teams = phase === "reveal" ? ["red", "blue"] : ["red"];
   for (const team of teams) {
     const p = match.players[team];
@@ -316,7 +329,6 @@ function drawPlanOverlay(g) {
       if (role.order === "raid") drawRoute(g, [pos.get(b.id), ...ROUTES[b.zone].map((q) => mirror(q, team)), mirror([CFG.standX, 280], team === "red" ? "blue" : "red")], hexA(T.g, 0.55), []);
       else if (role.order === "flank") drawRoute(g, [POD[team], ...ROUTES.flank.map((q) => mirror(q, team)), mirror([CFG.standX, 280], team === "red" ? "blue" : "red")], hexA(PAL.teal, 0.6), [3, 6]);
     }
-    if (p.titan) drawRoute(g, [mirror([150, 285], team), mirror([640, 285], team)], hexA(PAL.amber, 0.6), [5, 5]);
     const list = [...p.board].sort((a, b) => pos.get(a.id)[1] - pos.get(b.id)[1]);
     for (const b of list) {
       const [x, y] = pos.get(b.id);
@@ -326,7 +338,6 @@ function drawPlanOverlay(g) {
       if (team === "red" && phase === "plan" && !match.sudden && me().canUpgrade(b)) label(g, x + 9, y + rad * 0.7 - H - 6, "▲", PAL.gold, 9);
       void H;
     }
-    if (p.titan) drawPlanUnit(g, "titan", team, ...mirror([150, 285], team), {});
   }
   // drop preview for a shop drag
   if (dragging && drag.zone && drag.kind === "shop") {
@@ -370,6 +381,7 @@ function updateHud() {
   let hint = "";
   if (phase === "plan") {
     if (!me().card) hint = "Pick your free card first";
+    else if (me().pendingBuild) hint = `Tap a glowing spot to place your ${CARDS[me().pendingBuild].name}`;
     else if (match.sudden) hint = "Sudden Flag: next capture wins. Drag units to set up, then Ready.";
     else if (match.round === 1) hint = "Drag a unit from the bar into a lane. Tap a placed unit for upgrades.";
     else hint = "Drag units between lanes, the teleporter and Defend. Drag one onto the bar to sell it.";
@@ -431,22 +443,14 @@ function planBar() {
     out.push(h("div", { class: "tools" },
       h("button", { onclick: () => { if (p.reroll(match.pool)) { sound("ui_click"); renderBar(); } }, disabled: p.gold < 1, title: "New shop for 1 gold (R)" }, "↻ Reroll 1"),
       h("button", { class: p.locked ? "on" : "", onclick: () => { p.locked = !p.locked; renderBar(); }, title: "Keep this shop for next round" }, p.locked ? "🔒 Locked" : "Lock")));
-    // Titan: the one special purchase
-    const tOk = p.canTitan(match.round);
-    const tWhy = p.titan ? "✓" : `${TITAN.cost}`;
-    const tEl = h("div", { class: `ucard titan ${tOk ? "" : "cant"}`, title: `Titan, ${TITAN.cost} gold, from round ${TITAN.fromRound}. ${INFO.titan.sig} Stays all match.` },
-      h("span", { class: "cost" }, tWhy), h("span", { class: "tag" }, "★"),
-      h("canvas", { "data-cls": "titan" }), h("div", { class: "nm" }, "Titan"), h("div", { class: "role" }, p.titan ? "Deployed" : match.round < TITAN.fromRound ? `Round ${TITAN.fromRound}+` : "Special"));
-    if (!p.titan) tEl.addEventListener("pointerdown", (e) => beginDrag(e, tEl, { kind: "titan", cls: "titan", ok: tOk }));
-    out.push(tEl);
   }
   out.push(h("div", { class: "mycard" },
-    p.card ? cardChip("red") : h("div", { class: "c pickme", onclick: showCards }, "★ Pick a free card")));
+    p.pendingBuild ? h("div", { class: "c pickme building" }, `Place your ${CARDS[p.pendingBuild].name}`) : p.card ? cardChip("red") : h("div", { class: "c pickme", onclick: showCards }, "★ Pick a free card")));
   out.push(h("div", { class: "grow" }));
   const sub = sudden ? "Next capture wins" : `Squad ${p.board.length}/${BOARD_MAX}`;
   out.push(h("div", { class: "wallet" },
     h("div", { class: "gold-box" }, h("div", { class: "gold-amt" }, h("i"), p.gold), h("div", { class: "gold-sub" }, sub)),
-    h("button", { class: "primary", id: "ready", disabled: !p.card || !p.board.length, title: !p.card ? "Pick a card first" : "Lock in (Enter)", onclick: startReveal }, "Ready")));
+    h("button", { class: "primary", id: "ready", disabled: !p.card || !!p.pendingBuild || !p.board.length, title: !p.card ? "Pick a card first" : p.pendingBuild ? "Place your building first" : "Lock in (Enter)", onclick: startReveal }, "Ready")));
   return out;
 }
 
@@ -516,11 +520,11 @@ function moveDrag(x, y) {
   $("bar").classList.toggle("sellzone", drag.sell);
   drag.zone = null;
   let text = "";
-  if (drag.overMap && drag.kind !== "titan") {
+  if (drag.overMap) {
     const [wx, wy] = R.toWorld(x, y);
     drag.zone = zoneAt(wx, wy, true);
     if (drag.zone) text = roleFor(drag.cls, drag.zone).text;
-  } else if (drag.overMap && drag.kind === "titan") text = drag.ok ? "Titan: sieges the enemy base" : "";
+  }
   if (drag.sell) {
     const b = me().board.find((v) => v.id === drag.id);
     text = `Sell for ${b.spent} gold`;
@@ -539,14 +543,11 @@ function endDrag(e, cancel = false) {
   if (!d.moved) {
     // taps
     if (d.kind === "shop") tryBuy(d, null);
-    else if (d.kind === "titan") tryTitan(d);
     else if (d.kind === "unit") openPop(d.id);
     return;
   }
   if (d.kind === "shop") {
     if (d.zone) tryBuy(d, d.zone);
-  } else if (d.kind === "titan") {
-    if (d.overMap) tryTitan(d);
   } else if (d.kind === "unit") {
     if (d.sell) { const g = p.sell(d.id, match.pool); sound("ui_click"); banner(`Sold for ${g} gold`, 1500); sel = null; closePop(); renderBar(); }
     else if (d.zone) {
@@ -573,11 +574,6 @@ function tryBuy(d, zone) {
   if (!zone) banner(`${INFO[d.cls].name} → ${ZONES[r.added.zone].label}. Drag it to move.`, 2000);
   renderBar();
 }
-function tryTitan(d) {
-  const p = me();
-  if (!d.ok) { banner(match.round < TITAN.fromRound ? `The Titan unlocks in round ${TITAN.fromRound}` : `The Titan costs ${TITAN.cost} gold`, 2000); return; }
-  if (p.buyTitan(match.round)) { sound("ui_click"); banner("Titan deployed: it walks the Anvil to siege their base", 2500); renderBar(); }
-}
 
 window.addEventListener("pointermove", (e) => {
   if (drag && e.pointerId === drag.pid) {
@@ -596,6 +592,12 @@ window.addEventListener("pointercancel", (e) => { if (drag && e.pointerId === dr
 canvas.addEventListener("pointerdown", (e) => {
   if (phase !== "plan" || !match) return;
   const [wx, wy] = R.toWorld(e.clientX, e.clientY);
+  const p = me();
+  if (p.pendingBuild) {
+    const kind = p.pendingBuild;
+    const i = p.freeSpots(kind).find((j) => Math.hypot(BUILD_SPOTS[kind][j][0] - wx, BUILD_SPOTS[kind][j][1] - wy) < 28);
+    if (i != null && p.placeBuilding(i)) { sound("ui_click"); banner(`${CARDS[kind].name} built`, 1600); refreshPreview(); renderBar(); return; }
+  }
   const b = unitHit(wx, wy);
   if (b) beginDrag(e, null, { kind: "unit", id: b.id, cls: b.cls, ok: true });
   else closePop();
@@ -675,7 +677,7 @@ function styleButtons() {
   return [
     ["random", "Random opponent", "Any of the three drafters"],
     ["speed", "Speed drafter", "Many raiders, pads and speed cards"],
-    ["control", "Control drafter", "Guards, buildings, Titan, strikes"],
+    ["control", "Control drafter", "Guards, buildings, strikes, upgrades"],
     ["balanced", "Balanced drafter", "A bit of everything"],
   ].map(([k, n, d]) => h("button", { onclick: () => { sound("ui_click"); newMatch(k); } }, n, h("small", {}, d)));
 }
@@ -703,7 +705,7 @@ function showHelp() {
       h("li", {}, `Drag units from the bar onto the map, up to ${BOARD_MAX}. Tap a card to drop it in a sensible spot. Go wide with lots of cheap units, or upgrade a few into ★★ and ★★★ (+60% / +130% HP and damage).`),
       h("li", {}, "Where you drop a unit is its job. Raiders (Dasher, Breacher) in a lane raid down it. Anyone else in a lane escorts raiders there. The flank teleporter (max 2) sends a unit by drop pod into the enemy Gulch. Defend holds your flag; Lancer and Arcwright overwatch from Defend or the High road."),
       h("li", {}, "Units stay on the field between rounds. Drag them to change lanes, drag one onto the bar to sell it (full refund), or tap one to upgrade it."),
-      h("li", {}, `The Titan is the one special purchase: ${TITAN.cost} gold from round ${TITAN.fromRound}. It sieges the enemy base for the rest of the match.`),
+      h("li", {}, "Building cards (Turret, Mortar, Boost Pad) let you choose the spot: tap one of the glowing spots on your half."),
       h("li", {}, "Ready, then Reveal shows the enemy squad and card. The battle plays itself for 60 seconds."),
     ),
     h("h3", {}, "Scoring"),
@@ -761,7 +763,7 @@ window.__game = {
   get match() { return match; }, get phase() { return phase; }, get battle() { return battle; },
   newMatch, startReveal, startBattle, setSpeed, pickCard, renderBar, R,
   worldToClient(x, y) { const r = canvas.getBoundingClientRect(); const [sx, sy] = R.toScreen(x, y); return [r.left + sx, r.top + sy]; },
-  planPositions,
+  planPositions, BUILD_SPOTS,
 };
 
 R.resize();

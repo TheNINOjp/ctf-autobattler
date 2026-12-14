@@ -536,7 +536,7 @@ export class Battle {
           const s = (v.carrying ? 0 : 1e6) + (u.lane && v.route !== u.lane && !v.carrying ? 5e5 : 0) + hypot(v.x - u.x, v.y - u.y);
           if (s < best) { best = s; m = v; }
         }
-        return [m.x - (u.team === "red" ? 20 : -20), m.y + 10];
+        return this.wingSpot(u, m);
       }
       return mirror(CFG.spawn, u.team);
     }
@@ -545,6 +545,53 @@ export class Battle {
       return u.home;
     }
     return u.home;
+  }
+
+  /** Where an escort should run next to a friendly runner: behind and off to one side of its motion. */
+  wingSpot(u, m) {
+    const sp = m.speed();
+    let dx, dy;
+    if (sp > 10) { dx = m.vx / sp; dy = m.vy / sp; } else { dx = u.team === "red" ? 1 : -1; dy = 0; }
+    const side = (parseInt(u.uid.replace(/\D/g, ""), 10) || 0) % 2 ? 1 : -1;
+    const x = m.x - dx * 30 - dy * side * 24, y = m.y - dy * 30 + dx * side * 24;
+    const l = this.map.levelAt(x, y);
+    return l === WALL || Math.abs(l - this.map.levelAt(m.x, m.y)) > 0.6 ? [m.x - dx * 34, m.y - dy * 34] : [x, y];
+  }
+
+  /** Duels: who (if anyone) this unit should stop and fight. Dashers never stop; carriers never stop. */
+  engageTarget(u) {
+    if (u.cls === "dasher" || u.carrying || u.isStatic || u.cls === "titan" || u.order === "overwatch") return null;
+    if (this.t < (u.engCheck || 0)) return u.eng && u.eng.alive ? u.eng : null;
+    u.engCheck = this.t + 0.4;
+    const ud = UNITS[u.cls];
+    const reach = Math.min(220, Math.max(110, ud.range * u.m.rng * 1.1));
+    const anchor = u.order === "hold" ? u.home : null;
+    let best = null, bs = 1e9;
+    for (const v of this.units) {
+      if (v.team === u.team || !v.alive || v.isStatic) continue;
+      const d = hypot(v.x - u.x, v.y - u.y);
+      const keep = u.eng === v ? reach * 1.5 : reach;
+      if (d > keep) continue;
+      if (anchor && hypot(v.x - anchor[0], v.y - anchor[1]) > 170) continue;
+      // raiders on a run only fight what is right in their way
+      if ((u.order === "raid" || u.order === "flank") && d > 80) continue;
+      const sc = d - (v.carrying ? 400 : 0) + (v.cls === "dasher" ? 60 : 0) - (u.eng === v ? 40 : 0);
+      if (sc < bs) { bs = sc; best = v; }
+    }
+    u.eng = best;
+    return best;
+  }
+
+  /** Spot to hold while fighting v: at a comfortable range, circling slowly. */
+  duelSpot(u, v) {
+    const pref = { bulwark: 26, warden: 60, interceptor: 66, breacher: 72, rigger: 80, lancer: 190, arcwright: 210 }[u.cls] ?? 70;
+    let dx = u.x - v.x, dy = u.y - v.y;
+    const d = hypot(dx, dy) || 1;
+    dx /= d; dy /= d;
+    const side = (parseInt(u.uid.replace(/\D/g, ""), 10) || 0) % 2 ? 1 : -1;
+    const a = 0.55 * side; // strafe
+    const rx = dx * Math.cos(a) - dy * Math.sin(a), ry = dx * Math.sin(a) + dy * Math.cos(a);
+    return [v.x + rx * pref, v.y + ry * pref];
   }
 
   step() {
@@ -592,7 +639,12 @@ export class Battle {
   thinkAndMove(u) {
     const t = this.t, map = this.map;
     if (t < u.unfoldUntil) return;
-    const [gx, gy] = this.goalFor(u);
+    let [gx, gy] = this.goalFor(u);
+    const of = this.flags[u.team];
+    const chasing = of.state === "carried" && (u.order === "hold" || u.order === "escort");
+    const foe = chasing ? null : this.engageTarget(u);
+    u.dueling = !!foe;
+    if (foe) [gx, gy] = this.duelSpot(u, foe);
     let cur = map.cellOf(u.x, u.y);
     if (map.lv[cur] === WALL) { u.y -= 4; cur = map.cellOf(u.x, u.y); }
     const goal = map.walkableGoal(gx, gy);
@@ -600,7 +652,7 @@ export class Battle {
     let tx, ty;
     if (cur === goal || hypot(gx - u.x, gy - u.y) < 14) {
       tx = gx; ty = gy;
-      if ((u.order === "hold" || u.order === "overwatch" || u.order === "siege") && hypot(gx - u.x, gy - u.y) < 10 && !u.carrying) { tx = u.x; ty = u.y; }
+      if ((u.order === "hold" || u.order === "overwatch" || u.order === "siege" || u.carrying) && hypot(gx - u.x, gy - u.y) < 10) { tx = u.x; ty = u.y; }
     } else {
       let best = -1, bk = null, bd = 1e9;
       for (const [b, kind, w] of map.nb[cur]) {
@@ -657,14 +709,16 @@ export class Battle {
       if (sp < 1) { u.vx = ux; u.vy = uy; sp = 1; }
       hx = u.vx / sp; hy = u.vy / sp;
       const ang = Math.atan2(hx * uy - hy * ux, hx * ux + hy * uy);
-      const turn = 7.0 * Math.min(1.5, base / Math.max(sp, base)) * DT;
+      // corners: brake into sharp turns so the turn is tight instead of a wide loop
+      const sharp = Math.abs(ang) > 0.75;
+      if (sharp) sp = Math.max(base * 0.45, sp - (Math.abs(ang) > 1.7 ? 420 : 300) * DT);
+      const turn = (sharp ? 11 : 7.5) * Math.min(1.5, base / Math.max(sp, base)) * DT;
       let a2 = ang;
-      if (Math.abs(ang) > turn) {
-        a2 = Math.sign(ang) * turn;
-        if (Math.abs(ang) > 1.7) sp = Math.max(base * 0.4, sp - 260 * DT);
-      }
+      if (Math.abs(ang) > turn) a2 = Math.sign(ang) * turn;
       const ca = Math.cos(a2), sa = Math.sin(a2);
       [hx, hy] = [hx * ca - hy * sa, hx * sa + hy * ca];
+      const dGoal = hypot(gx - u.x, gy - u.y);
+      if (dGoal < 70 && sp > base * 0.7) sp = Math.max(base * 0.7, Math.min(sp, dGoal * 3 + base * 0.5));
       if (sp < base) sp = Math.min(base, sp + 160 * DT);
       else {
         const fr = u.weight === "light" ? CFG.glideFriction : CFG.friction;
@@ -813,9 +867,19 @@ export class Battle {
           continue;
         }
         const ma = a.mass, mb = b.mass;
+        if (a.team === b.team) {
+          // teammates give way: a carrier is never shoved by its own side, and friendlies only half-resolve overlap
+          if (a.carrying || b.carrying) {
+            const m = a.carrying ? b : a, sg = m === b ? 1 : -1;
+            this.nudge(m, sg * nx * ov, sg * ny * ov);
+          } else {
+            this.nudge(a, (-nx * ov * 0.5 * mb) / (ma + mb), (-ny * ov * 0.5 * mb) / (ma + mb));
+            this.nudge(b, (nx * ov * 0.5 * ma) / (ma + mb), (ny * ov * 0.5 * ma) / (ma + mb));
+          }
+          continue;
+        }
         this.nudge(a, (-nx * ov * mb) / (ma + mb), (-ny * ov * mb) / (ma + mb));
         this.nudge(b, (nx * ov * ma) / (ma + mb), (ny * ov * ma) / (ma + mb));
-        if (a.team === b.team) continue;
         const rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
         if (rel <= 0) continue;
         const jimp = (1.3 * rel) / (1 / ma + 1 / mb);

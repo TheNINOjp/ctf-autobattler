@@ -29,7 +29,10 @@ node scripts/sim-check.mjs 20   # headless AI-vs-AI matches with the real game c
   Slipstream, Early Drop, Static Ground), one call-in (Lane Strike, Supply Drop, Speed Field) and one building
   (Turret, Base Mortar, Boost Pad, Gulch Bridge; buildings stay all match). Sudden Flag deals three tactics or
   call-ins. Nothing in the shop sells these any more.
-- **Titan:** the one special purchase, 7 gold from round 3. It walks the Anvil and sieges the enemy base.
+- **Buildings on chosen spots:** taking a Turret, Base Mortar or Boost Pad card shows glowing spots on your half;
+  tap one to build there.
+- **Duels:** everyone except the Dasher stops to fight nearby enemies at a comfortable range, circling them;
+  defenders leash to their post, raiders only fight what's in their way, carriers never stop.
 - **Random static defenses:** every match rolls a mirrored layout of sentries, cover walls, a slow pool and surge
   pads.
 - **Battle:** 60 s, hands off, with pause and 1×/2×/4× speed, skip to end, a play-by-play feed and a round recap.

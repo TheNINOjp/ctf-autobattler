@@ -2,7 +2,7 @@
 // node scripts/sim-check.mjs [matches]
 import { Match } from "../src/game/match.js";
 const N = Number(process.argv[2] || 20);
-let rounds = 0, caps = 0, zero = 0;
+let rounds = 0, caps = 0, zero = 0, kills = 0;
 const wins = {}, picks = {};
 const styles = ["speed", "control", "balanced"];
 const t0 = Date.now();
@@ -17,6 +17,7 @@ for (let i = 0; i < N; i++) {
     m.players.red.aiPickCard(m.cards);
     const b = m.makeBattle(() => {});
     while (!b.over) b.step();
+    kills += b.units.reduce((a, u) => a + u.stats.kills, 0);
     const r = m.endRound();
     rounds++; caps += r.caps.red + r.caps.blue; if (!(r.caps.red + r.caps.blue)) zero++;
   }
@@ -24,4 +25,4 @@ for (let i = 0; i < N; i++) {
   const w = m.winner === "red" ? red : m.winner === "blue" ? blue : "draw";
   wins[w] = (wins[w] || 0) + 1;
 }
-console.log({ matches: N, rounds, capsPerRound: +(caps / rounds).toFixed(2), zeroRounds: +(zero / rounds).toFixed(2), wins, picks, secs: (Date.now() - t0) / 1000 });
+console.log({ matches: N, rounds, capsPerRound: +(caps / rounds).toFixed(2), zeroRounds: +(zero / rounds).toFixed(2), killsPerRound: +(kills / rounds).toFixed(1), wins, picks, secs: (Date.now() - t0) / 1000 });

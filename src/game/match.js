@@ -7,7 +7,6 @@ import { Battle, GameMap, Unit, UNITS, SHOP_UNITS, STATIC, CFG, MW, GW, mirror, 
 
 export const POOL_COPIES = 6;
 export const BOARD_MAX = 8;
-export const TITAN = { cost: 7, fromRound: 3 };
 /** Upgrading a unit on the field: ★ -> ★★ and ★★ -> ★★★. */
 export const upgradeCost = (b) => (b.star >= 3 ? null : b.star === 1 ? Math.max(2, 2 * UNITS[b.cls].cost) : Math.max(4, 3 * UNITS[b.cls].cost));
 
@@ -45,17 +44,20 @@ export const CARDS = {
   lane_strike: { type: "callin", name: "Lane Strike", text: "At 12, 27 and 42 s: a warning ring on the enemy carrier, then a blast that can knock the flag loose." },
   supply_drop: { type: "callin", name: "Supply Drop", text: "At 25 s your whole team heals half its HP and refills jets." },
   speed_field: { type: "callin", name: "Speed Field", text: "Your units run 15% faster this round." },
-  turret: { type: "building", name: "Turret", text: "A fixed gun near your gates for the rest of the match. Chips raiders, never slows them. Max 2." },
-  mortar: { type: "building", name: "Base Mortar", text: "A mortar pit at the back of your base for the rest of the match. Slow long-range shells." },
-  pad: { type: "building", name: "Boost Pad", text: "An extra pad at your ramp exit, aimed at the enemy, for the rest of the match. Max 2." },
+  turret: { type: "building", name: "Turret", text: "A fixed gun on a spot you choose, for the rest of the match. Chips raiders, never slows them. Max 2." },
+  mortar: { type: "building", name: "Base Mortar", text: "A mortar pit on a spot you choose in your base, for the rest of the match. Slow long-range shells." },
+  pad: { type: "building", name: "Boost Pad", text: "An extra pad aimed at the enemy, on a spot you choose, for the rest of the match. Max 2." },
   bridge: { type: "building", name: "Gulch Bridge", text: "A ramp from the south lane into the Gulch on your half: a new escape route." },
 };
 export const TYPE_NAME = { tactic: "Tactic · this round", callin: "Call-in · this round", building: "Building · all match" };
 
-export const TURRET_SLOTS = [[200, 230], [200, 340]];
-export const PAD_SLOTS = [[200, 175, 1], [200, 395, 1]];
-export const MORTAR_SPOT = [58, 280];
-export const TITAN_SPOT = [640, 285];
+// Where each building may go (red half; blue mirrors). You choose the spot when you take the card.
+export const BUILD_SPOTS = {
+  turret: [[200, 230], [200, 340], [200, 285], [120, 140], [120, 420]],
+  mortar: [[58, 280], [90, 170], [90, 400]],
+  pad: [[200, 175, 1], [200, 395, 1], [262, 285, 1]],
+};
+export const BUILD_MAX = { turret: 2, pad: 2, mortar: 1 };
 
 const STYLES = {
   speed: { want: { dasher: 5, breacher: 4, rigger: 4, lancer: 3, bulwark: 2, interceptor: 2, warden: 1, arcwright: 1 }, raiders: 4, flank: 1, cap: 8, upgrade: false, abil: ["sprint", "second_wind", "slick", "blast_jump", "hunter", "long_barrel", "boost_pad", "pad_crew", "jet_fuel", "quick_wells", "snare_darts", "drag_round", "rapid_battery", "armored"], routes: ["north", "south", "high"], cards: ["speed_field", "slipstream", "pad", "bridge", "early_drop", "overclock", "supply_drop", "lane_strike", "turret", "mortar", "static_ground"], titan: false },
@@ -99,7 +101,8 @@ export class Player {
     this.board = [];
     this.shop = [];
     this.locked = false;
-    this.titan = false; this.mortar = false; this.turrets = []; this.pads = []; this.bridge = false;
+    this.mortars = []; this.turrets = []; this.pads = []; this.bridge = false;
+    this.pendingBuild = null;
     this.abilities = { ...DEFAULT_ABILITY };
     this.callin = null;
     this.tactic = null;
@@ -176,8 +179,20 @@ export class Player {
     this.board.splice(i, 1);
     return refund;
   }
-  canTitan(rnd) { return !this.titan && rnd >= TITAN.fromRound && this.gold >= TITAN.cost; }
-  buyTitan(rnd) { if (!this.canTitan(rnd)) return false; this.gold -= TITAN.cost; this.titan = true; return true; }
+  built(kind) { return kind === "turret" ? this.turrets : kind === "pad" ? this.pads : this.mortars; }
+  /** Spot indexes still open for a building kind. */
+  freeSpots(kind) {
+    const have = this.built(kind);
+    return BUILD_SPOTS[kind].map((p, i) => i).filter((i) => !have.some((q) => q[0] === BUILD_SPOTS[kind][i][0] && q[1] === BUILD_SPOTS[kind][i][1]))
+      .filter((i) => kind === "pad" || !this.turrets.concat(this.mortars).some((q) => Math.hypot(q[0] - BUILD_SPOTS[kind][i][0], q[1] - BUILD_SPOTS[kind][i][1]) < 30));
+  }
+  placeBuilding(i) {
+    const kind = this.pendingBuild;
+    if (!kind || !this.freeSpots(kind).includes(i)) return false;
+    this.built(kind).push(BUILD_SPOTS[kind][i]);
+    this.pendingBuild = null;
+    return true;
+  }
   canUpgrade(b) { const c = upgradeCost(b); return c != null && this.gold >= c; }
   upgrade(id) {
     const b = this.board.find((x) => x.id === id);
@@ -194,9 +209,7 @@ export class Player {
 
   // ── cards ──────────────────────────────────────────────────
   canPick(card) {
-    if (card === "turret") return this.turrets.length < 2;
-    if (card === "pad") return this.pads.length < 2;
-    if (card === "mortar") return !this.mortar;
+    if (BUILD_MAX[card]) return this.built(card).length < BUILD_MAX[card] && this.freeSpots(card).length > 0;
     if (card === "bridge") return !this.bridge;
     return true;
   }
@@ -207,9 +220,7 @@ export class Player {
     const t = CARDS[card].type;
     if (t === "tactic") this.tactic = card;
     else if (t === "callin") this.callin = card;
-    else if (card === "turret") this.turrets.push(TURRET_SLOTS[this.turrets.length]);
-    else if (card === "pad") this.pads.push(PAD_SLOTS[this.pads.length]);
-    else if (card === "mortar") this.mortar = true;
+    else if (BUILD_MAX[card]) this.pendingBuild = card; // placed on a spot of the player's choice
     else if (card === "bridge") this.bridge = true;
     return true;
   }
@@ -225,6 +236,10 @@ export class Player {
     const pref = STYLES[this.style].cards;
     const ok = choices.filter((c) => this.canPick(c)).sort((a, b) => pref.indexOf(a) - pref.indexOf(b));
     if (ok.length) this.pick(ok[0]);
+    if (this.pendingBuild) {
+      const free = this.freeSpots(this.pendingBuild);
+      this.placeBuilding(free[Math.floor(this.rng() * free.length)]);
+    }
   }
 
   /** Pre-match: pick one ability per unit type, leaning on the drafter's style. */
@@ -239,8 +254,7 @@ export class Player {
 
   aiPlan(pool, rnd) {
     const st = STYLES[this.style];
-    if (st.titan) this.buyTitan(rnd);
-    const saving = st.titan && !this.titan && rnd >= TITAN.fromRound && this.board.length >= 4 && this.gold < TITAN.cost + 2;
+    const saving = false;
     let rerolls = 0;
     while (!saving && this.board.length < st.cap) {
       let bought = false;
@@ -258,7 +272,6 @@ export class Player {
         break;
       }
     }
-    if (st.titan || rnd >= 4) this.buyTitan(rnd);
     const pref = ["dasher", "breacher", "interceptor", "bulwark", "lancer", "arcwright", "warden", "rigger"];
     if (!saving && (st.upgrade || this.board.length >= st.cap)) {
       for (let pass = 0; pass < 2; pass++) {
@@ -315,8 +328,7 @@ export class Player {
       const role = roleFor(b.cls, b.zone);
       units.push(new Unit({ team: this.team, cls: b.cls, order: role.order, route: role.route, lane: role.lane, star: b.star, gear: 0, ab: this.abilities[b.cls], home: pos.get(b.id), uid: `${this.team[0]}_${b.cls}${b.id}` }));
     }
-    if (this.titan) units.push(new Unit({ team: this.team, cls: "titan", order: "siege", home: mirror(TITAN_SPOT, this.team), uid: `${this.team[0]}_titan` }));
-    if (this.mortar) units.push(new Unit({ team: this.team, cls: "mortar", order: "static", home: mirror(MORTAR_SPOT, this.team), uid: `${this.team[0]}_mortar` }));
+    this.mortars.forEach((p, i) => units.push(new Unit({ team: this.team, cls: "mortar", order: "static", home: mirror(p, this.team), uid: `${this.team[0]}_mortar${i}` })));
     this.turrets.forEach((p, i) => units.push(new Unit({ team: this.team, cls: "turret", order: "static", home: mirror(p, this.team), uid: `${this.team[0]}_turret${i}` })));
     layout.sentries.forEach((p, i) => units.push(new Unit({ team: this.team, cls: "sentry", order: "static", home: mirror(p, this.team), uid: `${this.team[0]}_sentry${i}` })));
     return units;
