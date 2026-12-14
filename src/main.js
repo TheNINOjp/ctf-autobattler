@@ -7,7 +7,7 @@ import { AUDIO_MANIFEST } from "./audio/manifest.js";
 import audioFiles from "virtual:audio-files";
 import { synth } from "./audio/synth.js";
 import { DT, UNITS, CFG, MW, ROUTES, POD, mirror, GameMap, BASE_PADS, RADIUS, STATIC, ABILITIES, SHOP_UNITS } from "./game/sim.js";
-import { Match, AI_STYLES, BOARD_MAX, BUILD_SPOTS, upgradeCost, ZONES, roleFor, CARDS, TYPE_NAME, isRaider } from "./game/match.js";
+import { Match, AI_STYLES, BOARD_MAX, BUILD_SPOTS, UNLOCK_COST, START_TYPES, MAX_PER_TYPE, upgradeCost, ZONES, roleFor, CARDS, TYPE_NAME, isRaider } from "./game/match.js";
 import { Renderer, TEAM, PAL, hexA, drawPlanUnit } from "./render/renderer.js";
 import { portrait, bodyHeight, ROLE, ROLE_NAME } from "./render/sprites.js";
 
@@ -87,24 +87,34 @@ const abilityOf = (team, cls) => {
 };
 
 // ── pre-match setup: one ability out of four for each unit type ──
+let lineup = ["dasher", "bulwark", "lancer"];
 function showSetup() {
   const p = me();
+  const toggle = (cls) => {
+    if (lineup.includes(cls)) lineup = lineup.filter((k) => k !== cls);
+    else if (lineup.length < START_TYPES) lineup = [...lineup, cls];
+    else { banner(`Your lineup is full (${START_TYPES}). Tap one to take it out first.`, 2000); return; }
+    sound("ui_click"); showSetup();
+  };
   const rows = SHOP_UNITS.map((cls) => {
     const sel = p.abilities[cls];
     const cur = ABILITIES[cls].find(([k]) => k === sel);
-    return h("div", { class: "abrow" },
-      h("div", { class: "who" }, h("canvas", { "data-cls": cls }), h("div", {}, h("b", {}, INFO[cls].name), h("small", {}, ROLE_NAME[ROLE[cls]]))),
+    const inL = lineup.includes(cls);
+    return h("div", { class: `abrow ${inL ? "inline" : ""}` },
+      h("div", { class: "who" }, h("canvas", { "data-cls": cls }), h("div", {}, h("b", {}, INFO[cls].name), h("small", {}, `${ROLE_NAME[ROLE[cls]]} · ${UNITS[cls].cost}g`)),
+        h("button", { class: `lu ${inL ? "on" : ""}`, onclick: () => toggle(cls) }, inL ? "✓ Lineup" : "+ Lineup")),
       h("div", { class: "abs" },
         h("div", { class: "opts" }, ABILITIES[cls].map(([k, name, text]) => h("button", { class: k === sel ? "on" : "", title: text, onclick: () => { p.setAbility(cls, k); sound("ui_click"); showSetup(); } }, name))),
         h("div", { class: "abtx" }, cur[2])));
   });
   modal("setup",
     h("h2", {}, "Squad setup"),
-    h("p", { class: "note" }, `Pick one ability for each unit type. It applies to every copy you field this match. The ${ai().style} drafter is picking theirs now.`),
+    h("p", { class: "lead" }, h("b", { class: lineup.length === START_TYPES ? "" : "gold" }, `Starting lineup ${lineup.length}/${START_TYPES}`), ` · Pick ${START_TYPES} unit types to start with for free: one of each starts on the field and they stay unlocked. Other types cost ${UNLOCK_COST} gold to unlock later.`),
+    h("p", { class: "note" }, `Also pick one ability per unit type. It applies to every copy you field this match. The ${ai().style} drafter is choosing too.`),
     h("div", { class: "abgrid" }, rows),
     h("div", { class: "row" },
       h("button", { onclick: () => { for (const cls of SHOP_UNITS) { const l = ABILITIES[cls]; p.setAbility(cls, l[Math.floor(Math.random() * l.length)][0]); } showSetup(); } }, "Randomize"),
-      h("button", { class: "primary", onclick: () => { sound("ui_click"); startPlan(); } }, "Start match")));
+      h("button", { class: "primary", disabled: lineup.length !== START_TYPES, onclick: () => { sound("ui_click"); me().setLineup(lineup); startPlan(); } }, lineup.length === START_TYPES ? "Start match" : `Pick ${START_TYPES - lineup.length} more for your lineup`)));
   requestAnimationFrame(() => { for (const c of $("modal").querySelectorAll("canvas[data-cls]")) portrait(c, c.dataset.cls); });
 }
 
@@ -427,22 +437,28 @@ function planBar() {
   const out = [];
   const sudden = match.sudden;
   if (!sudden) {
-    out.push(h("div", { class: "grp shop" }, p.shop.map((k, i) => {
-      if (!k) return h("div", { class: "ucard empty" }, h("div", { class: "nm" }, ""));
+    out.push(h("div", { class: "grp shop" }, SHOP_UNITS.map((k) => {
       const u = UNITS[k];
-      const can = p.canBuy(i);
-      const have = p.board.filter((b) => b.cls === k).length;
-      const el = h("div", { class: `ucard ${can ? "" : "cant"}`, title: `${INFO[k].name} (${INFO[k].role}), ${u.cost} gold\nHP ${u.hp} · speed ${Math.round(u.speed * CFG.speedScale)} · ${u.weight}\nRange ${u.range} px\nYour ability: ${abilityOf("red", k)?.name}. ${abilityOf("red", k)?.text}` },
+      const open = p.unlocked.has(k);
+      const have = p.countOf(k);
+      const ab = abilityOf("red", k);
+      const tip = `${INFO[k].name} (${INFO[k].role}), ${u.cost} gold${open ? "" : `, unlock ${UNLOCK_COST}`}\nHP ${u.hp} · speed ${Math.round(u.speed * CFG.speedScale)} · ${u.weight} · range ${u.range}\n${ab.name}: ${ab.text}`;
+      if (!open) {
+        const can = p.canUnlock(k);
+        return h("div", { class: `ucard locked ${can ? "" : "cant"}`, title: tip, onclick: () => tryUnlock(k) },
+          h("span", { class: "cost lock" }, `🔒${UNLOCK_COST}`),
+          h("canvas", { "data-cls": k }),
+          h("div", { class: "nm" }, INFO[k].name), h("div", { class: "role" }, "Tap to unlock"));
+      }
+      const can = p.canBuy(k);
+      const el = h("div", { class: `ucard ${can ? "" : "cant"}`, title: tip },
         h("span", { class: "cost" }, u.cost),
-        have > 0 && h("span", { class: "tag" }, `×${have}`),
+        have > 0 && h("span", { class: "tag" }, `${have}/${MAX_PER_TYPE}`),
         h("canvas", { "data-cls": k }),
         h("div", { class: "nm" }, INFO[k].name), h("div", { class: "role" }, INFO[k].role));
-      el.addEventListener("pointerdown", (e) => beginDrag(e, el, { kind: "shop", i, cls: k, ok: can }));
+      el.addEventListener("pointerdown", (e) => beginDrag(e, el, { kind: "shop", cls: k, ok: can }));
       return el;
     })));
-    out.push(h("div", { class: "tools" },
-      h("button", { onclick: () => { if (p.reroll(match.pool)) { sound("ui_click"); renderBar(); } }, disabled: p.gold < 1, title: "New shop for 1 gold (R)" }, "↻ Reroll 1"),
-      h("button", { class: p.locked ? "on" : "", onclick: () => { p.locked = !p.locked; renderBar(); }, title: "Keep this shop for next round" }, p.locked ? "🔒 Locked" : "Lock")));
   }
   out.push(h("div", { class: "mycard" },
     p.pendingBuild ? h("div", { class: "c pickme building" }, `Place your ${CARDS[p.pendingBuild].name}`) : p.card ? cardChip("red") : h("div", { class: "c pickme", onclick: showCards }, "★ Pick a free card")));
@@ -549,7 +565,7 @@ function endDrag(e, cancel = false) {
   if (d.kind === "shop") {
     if (d.zone) tryBuy(d, d.zone);
   } else if (d.kind === "unit") {
-    if (d.sell) { const g = p.sell(d.id, match.pool); sound("ui_click"); banner(`Sold for ${g} gold`, 1500); sel = null; closePop(); renderBar(); }
+    if (d.sell) { const g = p.sell(d.id); sound("ui_click"); banner(`Sold for ${g} gold`, 1500); sel = null; closePop(); renderBar(); }
     else if (d.zone) {
       const b = p.board.find((v) => v.id === d.id);
       if (b.zone === d.zone) return;
@@ -560,15 +576,22 @@ function endDrag(e, cancel = false) {
     }
   }
 }
+function tryUnlock(k) {
+  const p = me();
+  if (!p.unlock(k)) { banner(`Unlocking a new unit type costs ${UNLOCK_COST} gold`, 2000); return; }
+  sound("ui_click");
+  banner(`${INFO[k].name} unlocked: drag one onto the field for ${UNITS[k].cost} gold`, 2400);
+  renderBar();
+}
 function tryBuy(d, zone) {
   const p = me();
   if (!d.ok) {
     const k = d.cls;
-    banner(UNITS[k].cost > p.gold ? "Not enough gold" : `Squad is full (${BOARD_MAX}). Sell a unit, or upgrade the ones you have.`, 2000);
+    banner(UNITS[k].cost > p.gold ? "Not enough gold" : p.countOf(k) >= MAX_PER_TYPE ? `Max ${MAX_PER_TYPE} ${INFO[k].name}s on the field` : `Squad is full (${BOARD_MAX}). Sell a unit, or upgrade the ones you have.`, 2000);
     return;
   }
   if (zone && !p.zoneOk(zone)) { banner("The flank teleporter holds 2 units", 2000); return; }
-  const r = p.buy(d.i, zone);
+  const r = p.buy(d.cls, zone);
   if (!r) return;
   sound("ui_click");
   if (!zone) banner(`${INFO[d.cls].name} → ${ZONES[r.added.zone].label}. Drag it to move.`, 2000);
@@ -621,7 +644,7 @@ function openPop(id) {
     ab && h("div", { class: "sig" }, h("b", {}, ab.name), ": ", ab.text),
     h("div", { class: "acts" },
       !sudden && uc != null && h("button", { class: "up", disabled: !p.canUpgrade(b), title: "+60% HP and damage at ★★, +130% at ★★★", onclick: () => { p.upgrade(b.id); sound("ui_click"); openPop(id); renderBar(); } }, `Upgrade to ${STAR(b.star + 1)} · ${uc}g`),
-      !sudden && h("button", { onclick: () => { p.sell(b.id, match.pool); sound("ui_click"); closePop(); renderBar(); } }, `Sell +${refund}g`)),
+      !sudden && h("button", { onclick: () => { p.sell(b.id); sound("ui_click"); closePop(); renderBar(); } }, `Sell +${refund}g`)),
   );
   pop.hidden = false;
   placePop();
@@ -701,7 +724,8 @@ function showHelp() {
     h("h3", {}, "Each round"),
     h("ul", {},
       h("li", {}, "Pick one free card. Both teams choose from the same three: a tactic and a call-in last one round, a building stays all match."),
-      h("li", {}, `Before the match, pick one of four abilities for each unit type.`),
+      h("li", {}, `Before the match, pick a free starting lineup of ${START_TYPES} unit types (one of each starts on the field) and one of four abilities for each unit type.`),
+      h("li", {}, `The shop always shows all 8 unit types. Types in your lineup cost their base price. Any other type costs ${UNLOCK_COST} gold to unlock once, then its base price. Up to ${MAX_PER_TYPE} of one type.`),
       h("li", {}, `Drag units from the bar onto the map, up to ${BOARD_MAX}. Tap a card to drop it in a sensible spot. Go wide with lots of cheap units, or upgrade a few into ★★ and ★★★ (+60% / +130% HP and damage).`),
       h("li", {}, "Where you drop a unit is its job. Raiders (Dasher, Breacher) in a lane raid down it. Anyone else in a lane escorts raiders there. The flank teleporter (max 2) sends a unit by drop pod into the enemy Gulch. Defend holds your flag; Lancer and Arcwright overwatch from Defend or the High road."),
       h("li", {}, "Units stay on the field between rounds. Drag them to change lanes, drag one onto the bar to sell it (full refund), or tap one to upgrade it."),
@@ -715,7 +739,7 @@ function showHelp() {
       h("li", {}, "Income: 5 gold a round, +2 per capture last round, +1 if you're behind."),
     ),
     h("h3", {}, "Controls"),
-    h("p", {}, h("kbd", {}, "Space"), " pause · ", h("kbd", {}, "1"), " ", h("kbd", {}, "2"), " ", h("kbd", {}, "3"), " speed · ", h("kbd", {}, "R"), " reroll · ", h("kbd", {}, "Enter"), " ready · ", h("kbd", {}, "M"), " mute"),
+    h("p", {}, h("kbd", {}, "Space"), " pause · ", h("kbd", {}, "1"), " ", h("kbd", {}, "2"), " ", h("kbd", {}, "3"), " speed · ", h("kbd", {}, "Enter"), " ready · ", h("kbd", {}, "M"), " mute"),
     h("div", { class: "row" }, h("button", { class: "primary", onclick: () => (match ? (phase === "setup" ? showSetup() : phase === "plan" && !me().card ? showCards() : closeModal()) : showTitle()) }, "Got it")),
   );
 }
@@ -751,7 +775,6 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "1") setSpeed(1);
   if (e.key === "2") setSpeed(2);
   if (e.key === "3") setSpeed(4);
-  if ((e.key === "r" || e.key === "R") && phase === "plan" && !match.sudden && me().reroll(match.pool)) renderBar();
   if (e.key === "Enter" && phase === "plan") startReveal();
   if (e.key === "Escape") closePop();
   if (e.key === "m" || e.key === "M") toggleMute();

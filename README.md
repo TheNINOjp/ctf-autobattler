@@ -14,9 +14,9 @@ node scripts/sim-check.mjs 20   # headless AI-vs-AI matches with the real game c
 
 ## What's in the playtest build
 
-- **One screen:** the map on top, a bar along the bottom with the shop, reroll and lock, your card,
+- **One screen:** the map on top, a bar along the bottom with the fixed shop (all 8 unit types), your card,
   and gold with Ready at the bottom right. Score and clock sit at the top center; the battle feed at bottom left.
-- **Placement is the order:** drag a shop card into a zone (North lane, Anvil, South lane, High road, the Flank
+- **Placement is the order:** drag a shop card into a zone (North lane, Anvil, South lane, High road, the Gulch, the Flank
   teleporter, or Defend). Raiders in a lane raid it, anyone else escorts there, the teleporter (max 2) drops units
   by pod into the enemy Gulch, Defend holds the flag, and Lancer and Arcwright overwatch from Defend or the High road.
   Tap a card to drop it in a sensible spot. Placed units stay on the field between rounds: drag to move, drag onto
@@ -25,6 +25,11 @@ node scripts/sim-check.mjs 20   # headless AI-vs-AI matches with the real game c
 - **Squad setup:** before the match you pick one of four abilities for each unit type (`ABILITIES` in `sim.js`).
 - **Characters:** units are drawn as people with class-specific hair, hats and gear, plus a role badge (Raider,
   Guard, Sniper, Artillery, Support, Siege) over each one.
+- **Fixed shop with unlocks:** before round 1 you pick a free starting lineup of 3 unit types (one of each starts on the
+  field). Any other type costs 3 gold to unlock, once; after that each unit costs its base price. Max 3 of a type, 8 on the field.
+  Dasher costs 2. Income is 6 gold a round, +2 per capture, +1 when behind.
+- **The Gulch:** the bottom route is a zone like the High road. Raiders placed there raid through it; anyone else guards it,
+  and a carrier only escapes home through the Gulch when no enemy guards it.
 - **Roguelike cards:** each round both players choose from the same three free cards, one tactic (Overclock,
   Slipstream, Early Drop, Static Ground), one call-in (Lane Strike, Supply Drop, Speed Field) and one building
   (Turret, Base Mortar, Boost Pad, Gulch Bridge; buildings stay all match). Sudden Flag deals three tactics or
@@ -48,7 +53,7 @@ playtest sim and gives the same scoring rates (about 0.8 captures per round).
 | Path | What |
 |---|---|
 | `src/game/sim.js` | The battle sim: map grid, pathing, momentum physics, projectiles, flags, signatures, call-ins. Deterministic from a seed, no rendering or audio, reports what happens as events. |
-| `src/game/match.js` | Match flow: shop, pool, zones and roles, cards, building spots, random defense layout, AI drafters, income, Sudden Flag. |
+| `src/game/match.js` | Match flow: fixed shop and unlocks, zones and roles, cards, building spots, random defense layout, AI drafters, income, Sudden Flag. |
 | `src/render/renderer.js` | Flat vector canvas renderer: baked terrain with rocks and lava cracks, units, shots, trails, effects.
 | `src/render/sprites.js` | The trooper sprites from the art-direction mock, cached per team, class, pose and facing. | |
 | `src/main.js` | UI and game loop: card pick, bottom bar, drag and drop (mouse and touch), Reveal, Battle and Recap. |

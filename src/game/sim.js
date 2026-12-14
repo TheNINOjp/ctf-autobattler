@@ -35,7 +35,7 @@ export const RADIUS = { light: 7, medium: 8, heavy: 10, titan: 14, static: 10 };
 
 // cost, weight, hp, speed, weapon, interval, range, aim spread (deg)
 export const UNITS = {
-  dasher:      { cost: 1, weight: "light", hp: 60, speed: 50, weapon: "ricochet", interval: 0.8, range: 90, aim: 4 },
+  dasher:      { cost: 2, weight: "light", hp: 60, speed: 50, weapon: "ricochet", interval: 0.8, range: 90, aim: 4 },
   breacher:    { cost: 3, weight: "medium", hp: 85, speed: 42, weapon: "pulse", interval: 1.4, range: 120, aim: 4 },
   bulwark:     { cost: 2, weight: "heavy", hp: 140, speed: 32, weapon: "grenade", interval: 1.6, range: 110, aim: 6 },
   warden:      { cost: 2, weight: "medium", hp: 80, speed: 42, weapon: "shard", interval: 1.2, range: 80, aim: 5 },
@@ -166,6 +166,7 @@ export const ROUTES = {
   anvil: [[200, 285], [330, 285], [520, 285], [720, 285], [840, 285]],
   high: [[110, 100], [880, 70], [935, 135]],
   flank: [[936, 472], [936, 405]],
+  gulch: [[300, 485], [520, 490], [740, 485], [936, 472], [936, 405]],
 };
 export const POD = { red: [740, 480], blue: [300, 480] };
 const EDGE_EXTRA = { walk: 0, drop: 0, jet1: 0.6, jet2: 1.2, vent: 0.2 };
@@ -1250,7 +1251,8 @@ export class Battle {
           u.shieldUntil = this.t + CFG.grabShield;
           u.escape = false; u.escapeWp = 0;
           const near = this.enemies(u).filter((v) => !v.isStatic && hypot(v.x - u.x, v.y - u.y) < 170);
-          u.escape = near.length >= 2;
+          // escape through the Gulch only if nobody is guarding it
+          u.escape = near.length >= 2 && !this.enemies(u).some((v) => v.order === "hold" && v.route === "gulch");
           if (u.ab === "slick") this.fields.push({ kind: "stasis", x: u.x, y: u.y, r: 34, until: this.t + 3, team: u.team });
           this.emit("flag_pickup", { unit: u.uid, team: u.team, flagTeam: team, speed: Math.round((u.speed() / u.base) * 100) / 100, x: u.x, y: u.y, escape: u.escape });
           break;

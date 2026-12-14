@@ -1,11 +1,14 @@
-// Match flow for Banner Rush: shop, units placed in zones on the field, the Titan, roguelike card picks,
+// Match flow for Banner Rush: a fixed shop with unlocks, units placed in zones on the field, roguelike card picks,
 // the random defense layout and the AI opponent. One Match holds two Players.
-// Each round: nextRound() (income, shops, a shared 3-card draw), both players plan and pick a card,
+// Each round: nextRound() (income, a shared 3-card draw), both players plan and pick a card,
 // then makeBattle(), run it, then endRound().
 
 import { Battle, GameMap, Unit, UNITS, SHOP_UNITS, STATIC, CFG, MW, GW, mirror, makeRng, enemyOf, ABILITIES, DEFAULT_ABILITY } from "./sim.js";
 
-export const POOL_COPIES = 6;
+export const POOL_COPIES = 6; // legacy; the shop is fixed now
+export const UNLOCK_COST = 3; // gold to add a new unit type mid-match
+export const START_TYPES = 3; // unit types in the free starting lineup
+export const MAX_PER_TYPE = 3; // copies of one unit type on the field
 export const BOARD_MAX = 8;
 /** Upgrading a unit on the field: ★ -> ★★ and ★★ -> ★★★. */
 export const upgradeCost = (b) => (b.star >= 3 ? null : b.star === 1 ? Math.max(2, 2 * UNITS[b.cls].cost) : Math.max(4, 3 * UNITS[b.cls].cost));
@@ -18,6 +21,7 @@ export const ZONES = {
   high: { x: 160, y: 68, r: 46, label: "High road", kind: "lane" },
   flank: { x: 46, y: 168, r: 28, label: "Flank teleporter", kind: "flank" },
   defend: { x: 92, y: 300, r: 58, label: "Defend", kind: "defend" },
+  gulch: { x: 232, y: 482, r: 44, label: "Gulch", kind: "gulch" },
 };
 const SLOT_OFF = [[0, 0], [-18, -16], [-18, 16], [18, -16], [18, 16], [0, -30], [0, 30]];
 const HOLD_SPOTS = [[136, 280], [128, 238], [128, 322], [92, 236], [92, 324], [136, 190]];
@@ -29,6 +33,7 @@ export const isRanged = (cls) => cls === "lancer" || cls === "arcwright";
 export function roleFor(cls, zone) {
   const z = ZONES[zone];
   if (z.kind === "flank") return { order: "flank", route: "north", lane: null, text: "Flank by drop pod" };
+  if (z.kind === "gulch") return isRaider(cls) ? { order: "raid", route: "gulch", lane: "gulch", text: "Raid through the Gulch" } : { order: "hold", route: "gulch", lane: null, post: true, text: "Guard the Gulch" };
   if (z.kind === "defend") return isRanged(cls) ? { order: "overwatch", route: "north", lane: null, text: "Overwatch the base" } : { order: "hold", route: "north", lane: null, text: "Hold the flag" };
   if (isRaider(cls)) return { order: "raid", route: zone, lane: zone, text: `Raid: ${z.label}` };
   if (isRanged(cls) && zone === "high") return { order: "overwatch", route: "high", lane: null, text: "Overwatch from the ridge" };
@@ -60,9 +65,9 @@ export const BUILD_SPOTS = {
 export const BUILD_MAX = { turret: 2, pad: 2, mortar: 1 };
 
 const STYLES = {
-  speed: { want: { dasher: 5, breacher: 4, rigger: 4, lancer: 3, bulwark: 2, interceptor: 2, warden: 1, arcwright: 1 }, raiders: 4, flank: 1, cap: 8, upgrade: false, abil: ["sprint", "second_wind", "slick", "blast_jump", "hunter", "long_barrel", "boost_pad", "pad_crew", "jet_fuel", "quick_wells", "snare_darts", "drag_round", "rapid_battery", "armored"], routes: ["north", "south", "high"], cards: ["speed_field", "slipstream", "pad", "bridge", "early_drop", "overclock", "supply_drop", "lane_strike", "turret", "mortar", "static_ground"], titan: false },
-  control: { want: { bulwark: 5, warden: 4, interceptor: 4, arcwright: 3, lancer: 3, dasher: 3, rigger: 1, breacher: 1 }, raiders: 1, flank: 1, cap: 6, upgrade: true, abil: ["phase_skin", "armored", "anchor", "bodyguard", "gravity_well", "stasis_field", "tether", "long_leash", "spotter", "heavy_round", "concussion_shell", "tar_shell", "field_medic"], routes: ["anvil", "south", "north"], cards: ["mortar", "turret", "lane_strike", "static_ground", "supply_drop", "overclock", "early_drop", "bridge", "pad", "speed_field", "slipstream"], titan: true },
-  balanced: { want: { dasher: 4, bulwark: 4, lancer: 3, interceptor: 3, rigger: 3, breacher: 3, warden: 3, arcwright: 2 }, raiders: 2, flank: 1, cap: 7, upgrade: true, abil: ["phase_skin", "blast_jump", "repulsor_bash", "shockwave", "gravity_well", "tether", "drag_round", "concussion_shell", "cluster", "boost_pad", "knockout"], routes: ["north", "south", "anvil", "high"], cards: ["turret", "lane_strike", "supply_drop", "mortar", "early_drop", "pad", "static_ground", "overclock", "speed_field", "bridge", "slipstream"], titan: true },
+  speed: { want: { dasher: 5, breacher: 4, rigger: 4, lancer: 3, bulwark: 2, interceptor: 2, warden: 1, arcwright: 1 }, raiders: 4, flank: 1, cap: 8, upgrade: false, abil: ["sprint", "second_wind", "slick", "blast_jump", "hunter", "long_barrel", "boost_pad", "pad_crew", "jet_fuel", "quick_wells", "snare_darts", "drag_round", "rapid_battery", "armored"], routes: ["north", "south", "high", "gulch"], cards: ["speed_field", "slipstream", "pad", "bridge", "early_drop", "overclock", "supply_drop", "lane_strike", "turret", "mortar", "static_ground"], titan: false },
+  control: { want: { bulwark: 5, warden: 4, interceptor: 4, arcwright: 3, lancer: 3, dasher: 3, rigger: 1, breacher: 1 }, raiders: 1, flank: 1, cap: 6, gulchGuard: true, upgrade: true, abil: ["phase_skin", "armored", "anchor", "bodyguard", "gravity_well", "stasis_field", "tether", "long_leash", "spotter", "heavy_round", "concussion_shell", "tar_shell", "field_medic"], routes: ["anvil", "south", "north"], cards: ["mortar", "turret", "lane_strike", "static_ground", "supply_drop", "overclock", "early_drop", "bridge", "pad", "speed_field", "slipstream"], titan: true },
+  balanced: { want: { dasher: 4, bulwark: 4, lancer: 3, interceptor: 3, rigger: 3, breacher: 3, warden: 3, arcwright: 2 }, raiders: 2, flank: 1, cap: 7, gulchGuard: true, upgrade: true, abil: ["phase_skin", "blast_jump", "repulsor_bash", "shockwave", "gravity_well", "tether", "drag_round", "concussion_shell", "cluster", "boost_pad", "knockout"], routes: ["north", "south", "anvil", "high"], cards: ["turret", "lane_strike", "supply_drop", "mortar", "early_drop", "pad", "static_ground", "overclock", "speed_field", "bridge", "slipstream"], titan: true },
 };
 export const AI_STYLES = Object.keys(STYLES);
 
@@ -97,10 +102,9 @@ export class Player {
     this.human = human;
     this.style = style;
     this.rng = makeRng(seed);
-    this.gold = 6;
+    this.gold = 4;
     this.board = [];
-    this.shop = [];
-    this.locked = false;
+    this.unlocked = new Set();
     this.mortars = []; this.turrets = []; this.pads = []; this.bridge = false;
     this.pendingBuild = null;
     this.abilities = { ...DEFAULT_ABILITY };
@@ -111,35 +115,29 @@ export class Player {
     this.picks = [];
   }
 
-  // ── shop ───────────────────────────────────────────────────
-  roll(pool) {
-    for (const k of this.shop) if (k) pool[k]++;
-    this.shop = [];
-    for (let i = 0; i < 5; i++) {
-      const avail = Object.keys(pool).filter((k) => pool[k] > 0);
-      if (!avail.length) break;
-      const k = this.rng.choice(avail);
-      pool[k]--;
-      this.shop.push(k);
-    }
+  // ── shop: a fixed list of unit types; unlocked types cost their base price ──
+  countOf(cls) { return this.board.filter((b) => b.cls === cls).length; }
+  canBuy(cls) {
+    return this.unlocked.has(cls) && UNITS[cls].cost <= this.gold && this.board.length < BOARD_MAX && this.countOf(cls) < MAX_PER_TYPE;
   }
-  reroll(pool) {
-    if (this.gold < 1) return false;
-    this.gold--;
-    this.roll(pool);
+  /** Buy one unit of an unlocked type. zone: where it was dropped (null = pick a sensible zone). */
+  buy(cls, zone = null) {
+    if (!this.canBuy(cls)) return null;
+    this.gold -= UNITS[cls].cost;
+    return this.addUnit(cls, zone);
+  }
+  canUnlock(cls) { return SHOP_UNITS.includes(cls) && !this.unlocked.has(cls) && this.gold >= UNLOCK_COST; }
+  unlock(cls) {
+    if (!this.canUnlock(cls)) return false;
+    this.gold -= UNLOCK_COST;
+    this.unlocked.add(cls);
     return true;
   }
-  canBuy(i) {
-    const k = this.shop[i];
-    return !!k && UNITS[k].cost <= this.gold && this.board.length < BOARD_MAX;
-  }
-  /** Buy shop card i. zone: where it was dropped (null = pick a sensible zone). */
-  buy(i, zone = null) {
-    if (!this.canBuy(i)) return null;
-    const k = this.shop[i];
-    this.gold -= UNITS[k].cost;
-    this.shop[i] = null;
-    return this.addUnit(k, zone);
+  /** The free starting lineup: these types are unlocked and one of each starts on the field. */
+  setLineup(types) {
+    this.unlocked = new Set(types.slice(0, START_TYPES));
+    this.board = [];
+    for (const k of this.unlocked) this.addUnit(k);
   }
   addUnit(k, zone = null) {
     const b = { id: ++BID, cls: k, star: 1, spent: UNITS[k].cost, zone: zone && this.zoneOk(zone) ? zone : this.defaultZone(k) };
@@ -169,13 +167,12 @@ export class Player {
     b.zone = zone;
     return true;
   }
-  sell(id, pool) {
+  sell(id) {
     const i = this.board.findIndex((b) => b.id === id);
     if (i < 0) return 0;
     const b = this.board[i];
     const refund = b.spent;
     this.gold += refund;
-    pool[b.cls] += 1;
     this.board.splice(i, 1);
     return refund;
   }
@@ -225,10 +222,8 @@ export class Player {
     return true;
   }
 
-  startPlan(pool) {
+  startPlan() {
     this.callin = null; this.tactic = null; this.card = null;
-    if (!this.locked) this.roll(pool);
-    this.locked = false;
   }
 
   // ── AI ─────────────────────────────────────────────────────
@@ -244,6 +239,10 @@ export class Player {
 
   /** Pre-match: pick one ability per unit type, leaning on the drafter's style. */
   aiSetup() {
+    const st = STYLES[this.style];
+    const order = [...SHOP_UNITS].sort((a, b) => st.want[b] + this.rng() * 1.5 - (st.want[a] + this.rng() * 1.5));
+    const lineup = [order.find(isRaider), ...order.filter((k) => !isRaider(k))].slice(0, START_TYPES);
+    this.setLineup(lineup);
     const lean = STYLES[this.style].abil;
     for (const [cls, list] of Object.entries(ABILITIES)) {
       const keys = list.map(([k]) => k);
@@ -255,22 +254,16 @@ export class Player {
   aiPlan(pool, rnd) {
     const st = STYLES[this.style];
     const saving = false;
-    let rerolls = 0;
+    const byWant = [...SHOP_UNITS].sort((a, b) => st.want[b] - st.want[a]);
+    // unlock one new type now and then, when there's gold to also field it
+    if (rnd >= 2 && this.board.length < st.cap) {
+      const want = byWant.find((k) => !this.unlocked.has(k) && st.want[k] >= 3);
+      if (want && this.gold >= UNLOCK_COST + UNITS[want].cost + 1 && this.rng() < 0.6) this.unlock(want);
+    }
     while (!saving && this.board.length < st.cap) {
-      let bought = false;
-      const order = this.shop.map((k, i) => [k, i]).filter(([k]) => k).sort((a, b) => st.want[b[0]] - st.want[a[0]]);
-      for (const [k, i] of order) {
-        const have = this.board.some((b) => b.cls === k);
-        if (this.canBuy(i) && (st.want[k] >= 3 || this.board.length < 3 || have)) {
-          this.buy(i);
-          bought = true;
-          break;
-        }
-      }
-      if (!bought) {
-        if (this.gold >= 2 && rerolls < 2) { this.reroll(pool); rerolls++; continue; }
-        break;
-      }
+      const k = byWant.find((c) => this.canBuy(c) && (st.want[c] >= 3 || this.board.length < 3));
+      if (!k) break;
+      this.buy(k);
     }
     const pref = ["dasher", "breacher", "interceptor", "bulwark", "lancer", "arcwright", "warden", "rigger"];
     if (!saving && (st.upgrade || this.board.length >= st.cap)) {
@@ -290,13 +283,17 @@ export class Player {
     let firstLane = null;
     for (const b of [...this.board].sort((a, c) => pref.indexOf(a.cls) - pref.indexOf(c.cls))) {
       const k = b.cls;
-      if (isRaider(k) && raiders < st.raiders) {
+      if (isRaider(k) && raiders < st.raiders + 2) {
         if (flank < st.flank && raiders >= 1) { b.zone = "flank"; flank++; }
         else { b.zone = rs[raiders % rs.length]; firstLane ??= b.zone; }
         raiders++;
       } else if (isRaider(k) || k === "rigger") b.zone = firstLane ?? "north";
       else if (k === "lancer") b.zone = "high";
       else b.zone = "defend";
+    }
+    if (st.gulchGuard && this.board.length >= 5) {
+      const g = this.board.find((b) => b.zone === "defend" && !isRanged(b.cls));
+      if (g) g.zone = "gulch";
     }
   }
 
@@ -311,7 +308,7 @@ export class Player {
       for (const b of list) {
         const role = roleFor(b.cls, zone);
         let p;
-        if (role.order === "hold") p = HOLD_SPOTS[holds++ % HOLD_SPOTS.length];
+        if (role.order === "hold" && !role.post) p = HOLD_SPOTS[holds++ % HOLD_SPOTS.length];
         else if (role.order === "overwatch") { const s = PERCH[zone === "high" ? "high" : "defend"]; p = s[perches++ % s.length]; }
         else { const o = SLOT_OFF[slot++ % SLOT_OFF.length]; p = [z.x + o[0], z.y + o[1]]; }
         pos.set(b.id, mirror(p, this.team));
@@ -351,8 +348,8 @@ export class Match {
     this.history = [];
     this.winner = null;
     this.cards = [];
-    for (const p of Object.values(this.players)) p.addUnit("dasher", "north");
     this.players.blue.aiSetup();
+    this.players.red.setLineup(["dasher", "bulwark", "lancer"]); // default until the player picks
   }
 
   get sudden() { return this.round === 5; }
@@ -370,7 +367,7 @@ export class Match {
     if (this.round > 1) {
       for (const t of ["red", "blue"]) {
         const o = enemyOf(t);
-        this.players[t].gold += 5 + 2 * this.lastCaps[t] + (this.score[t] < this.score[o] ? 1 : 0);
+        this.players[t].gold += 6 + 2 * this.lastCaps[t] + (this.score[t] < this.score[o] ? 1 : 0);
       }
     }
     this.cards = this.drawCards();
@@ -379,8 +376,8 @@ export class Match {
       for (const p of [me, ai]) { p.callin = null; p.tactic = null; p.card = null; }
       ai.aiZones();
     } else {
-      me.startPlan(this.pool);
-      ai.startPlan(this.pool);
+      me.startPlan();
+      ai.startPlan();
       ai.aiPlan(this.pool, this.round);
     }
     ai.aiPickCard(this.cards);

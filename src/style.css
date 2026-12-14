@@ -4,7 +4,7 @@
 :root {
   --bg: #101015; --panel: #17151f; --panel2: #1f1c29; --line: #2e2a3a; --text: #f2eef7; --dim: #a69fb3;
   --red: #ff5a4a; --redm: #e8383d; --blue: #4aa0ff; --bluem: #2f7bff; --teal: #3ff5cf; --gold: #ffd25a; --amber: #ffb347; --purple: #b98cff;
-  --bar-h: 112px; --card-w: 84px;
+  --bar-h: 108px; --card-w: 78px;
 }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.35 Fredoka, system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
 button { background: #2a2636; color: var(--text); border: 1px solid #423b55; border-radius: 10px; padding: 6px 12px; cursor: pointer; font: inherit; touch-action: manipulation; }
@@ -87,6 +87,13 @@ kbd { background: #2a2636; border: 1px solid #423b55; border-radius: 4px; paddin
 .abrow { display: flex; gap: 8px; background: var(--panel2); border: 2px solid var(--line); border-radius: 12px; padding: 6px 8px; align-items: center; }
 .abrow .who { display: flex; flex-direction: column; align-items: center; width: 64px; flex: none; text-align: center; }
 .abrow .who canvas { width: 52px; height: 52px; }
+.abrow.inline { border-color: var(--teal); }
+.abrow .who .lu { margin-top: 3px; padding: 1px 6px; font-size: 10.5px; border-radius: 7px; }
+.abrow .who .lu.on { background: var(--teal); border-color: var(--teal); color: #0d1a17; }
+.card-modal .lead { margin: 2px 0 4px; font-size: 13px; }
+.ucard.locked { border-style: dashed; cursor: pointer; }
+.ucard.locked canvas { filter: grayscale(1) brightness(0.55); }
+.ucard.locked .cost.lock { background: #3a3448; color: var(--gold); }
 .abrow .who b { font-size: 12.5px; display: block; } .abrow .who small { font-size: 10px; color: var(--dim); display: block; }
 .abrow .abs { flex: 1; min-width: 0; }
 .abrow .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
@@ -164,7 +171,7 @@ kbd { background: #2a2636; border: 1px solid #423b55; border-radius: 4px; paddin
 
 /* ── compact (phones in landscape, small windows) ────────── */
 @media (max-height: 520px), (max-width: 760px) {
-  :root { --bar-h: 76px; --card-w: 58px; }
+  :root { --bar-h: 76px; --card-w: 50px; }
   #bar { padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); gap: 6px; }
   .ucard .role { display: none; }
   .ucard .nm { font-size: 10px; }
@@ -185,7 +192,7 @@ kbd { background: #2a2636; border: 1px solid #423b55; border-radius: 4px; paddin
   #feed { left: 6px; bottom: 6px; } #feed div { font-size: 11px; padding: 2px 8px 2px 6px; }
   #feed div:nth-child(n + 3) { display: none; }
   #hint { font-size: 11px; bottom: 6px; }
-  :root { --bar-h: 66px; --card-w: 54px; }
+  :root { --bar-h: 66px; --card-w: 48px; }
   .rcard { width: 172px; min-height: 0; padding: 8px 10px; gap: 3px; border-width: 2px; border-radius: 12px; }
   .rcard .ic { display: none; }
   .rcard .ty { font-size: 9px; white-space: nowrap; }
@@ -199,7 +206,7 @@ kbd { background: #2a2636; border: 1px solid #423b55; border-radius: 4px; paddin
   #pop { min-width: 150px; padding: 6px 8px; } #pop .sig { font-size: 10.5px; }
   .abgrid { gap: 5px; } .abrow { padding: 4px 6px; gap: 6px; } .abrow .who { width: 48px; } .abrow .who canvas { width: 36px; height: 36px; }
   .abrow .who b { font-size: 10.5px; } .abrow .opts { grid-template-columns: repeat(4, 1fr); gap: 3px; } .abrow .opts button { font-size: 9.5px; padding: 2px 3px; line-height: 1.1; } .abtx { font-size: 10px; min-height: 0; }
-  .card-modal.setup h2 { font-size: 17px; margin: 0; } .card-modal.setup .note { display: none; } .card-modal .row { margin-top: 6px; }
+  .card-modal.setup h2 { font-size: 17px; margin: 0; } .card-modal.setup .note { display: none; } .card-modal .lead { font-size: 11px; } .card-modal .row { margin-top: 6px; }
 }
 @media (max-height: 400px) { .pick-sub { display: none; } .cards { gap: 8px; } .rcard { width: 160px; } .rcard .tx { font-size: 10.5px; } }
 #bar:empty { display: none; }

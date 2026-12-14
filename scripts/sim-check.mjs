@@ -13,7 +13,7 @@ for (let i = 0; i < N; i++) {
   while (!m.winner) {
     m.nextRound();
     if (m.round === 1) m.players.red.aiSetup();
-    if (!m.sudden) m.players.red.aiPlan(m.pool, m.round); else m.players.red.aiZones();
+    if (!m.sudden) m.players.red.aiPlan(null, m.round); else m.players.red.aiZones();
     m.players.red.aiPickCard(m.cards);
     const b = m.makeBattle(() => {});
     while (!b.over) b.step();
