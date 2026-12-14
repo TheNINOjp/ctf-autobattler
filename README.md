@@ -1,8 +1,9 @@
 # CTF Auto-Battler: Banner Rush (playtest build)
 
-A capture-the-flag auto-battler for the browser. You (red) draft a squad against an AI drafter (blue), give each
-unit an order and a route, then watch them play capture the flag on Cinder Ridge v2.2. First to 3 captures wins;
-a match is up to 4 rounds, then Sudden Flag.
+A capture-the-flag auto-battler for the browser. You (red) build a squad against an AI drafter (blue) by dragging
+troopers onto the map, pick one free roguelike card each round, then watch them play capture the flag on Cinder
+Ridge v2.2. First to 3 captures wins; a match is up to 4 rounds, then Sudden Flag. Everything is on one screen and
+it works with touch on phones in landscape.
 
 ```bash
 npm install
@@ -13,16 +14,23 @@ node scripts/sim-check.mjs 20   # headless AI-vs-AI matches with the real game c
 
 ## What's in the playtest build
 
-- **Plan:** shared shop (5 cards, reroll 1 gold, lock), up to 5 units, 3 copies merge to ★★. Orders: Raid (North
-  lane, South lane, Anvil, High road), Flank (drop pod at 6 s, max 2), Escort, Hold, Overwatch (Lancer, Arcwright).
-- **Late-game gold sinks:** Titan (7, from round 3), base mortar (4), turrets (3), extra boost pads (2), Gulch
-  bridge (3), gear (2, +1 each time), promote ★★ to ★★★ (6), and one call-in per round: lane strike (3), supply
-  drop (2), speed field (2). Tactic cards: Overclock, Slipstream, Early Drop, Static Ground.
+- **One screen:** the map on top, a bar along the bottom with the shop, reroll and lock, the Titan, your card,
+  and gold with Ready at the bottom right. Score and clock sit at the top center; the battle feed at bottom left.
+- **Placement is the order:** drag a shop card into a zone (North lane, Anvil, South lane, High road, the Flank
+  teleporter, or Defend). Raiders in a lane raid it, anyone else escorts there, the teleporter (max 2) drops units
+  by pod into the enemy Gulch, Defend holds the flag, and Lancer and Arcwright overwatch from Defend or the High road.
+  Tap a card to drop it in a sensible spot. Placed units stay on the field between rounds: drag to move, drag onto
+  the bar to sell (full refund), tap for gear (2, +1 each time) and promote ★★ to ★★★ (6).
+- **Roguelike cards:** each round both players choose from the same three free cards, one tactic (Overclock,
+  Slipstream, Early Drop, Static Ground), one call-in (Lane Strike, Supply Drop, Speed Field) and one building
+  (Turret, Base Mortar, Boost Pad, Gulch Bridge; buildings stay all match). Sudden Flag deals three tactics or
+  call-ins. Nothing in the shop sells these any more.
+- **Titan:** the one special purchase, 7 gold from round 3. It walks the Anvil and sieges the enemy base.
 - **Random static defenses:** every match rolls a mirrored layout of sentries, cover walls, a slow pool and surge
   pads.
 - **Battle:** 60 s, hands off, with pause and 1×/2×/4× speed, skip to end, a play-by-play feed and a round recap.
 - **AI opponents:** speed, control and balanced drafters (the same drafting logic used in the design sims).
-- **Sudden Flag:** next capture wins. Only call-ins are for sale. At 60 s everyone gets Overdrive (+30% speed),
+- **Sudden Flag:** next capture wins. No shop, but you can move units and pick a card. At 60 s everyone gets Overdrive (+30% speed),
   and at 150 s it's a draw.
 
 The rules and numbers follow the design doc's Cinder Ridge v2.2 tuning; `src/game/sim.js` is a port of the Python
@@ -33,9 +41,10 @@ playtest sim and gives the same scoring rates (about 0.8 captures per round).
 | Path | What |
 |---|---|
 | `src/game/sim.js` | The battle sim: map grid, pathing, momentum physics, projectiles, flags, signatures, call-ins. Deterministic from a seed, no rendering or audio, reports what happens as events. |
-| `src/game/match.js` | Match flow: shop, pool, squad and orders, gold sinks, random defense layout, AI drafters, income, Sudden Flag. |
-| `src/render/renderer.js` | Flat vector canvas renderer: baked terrain, units, shots, trails, effects. |
-| `src/main.js` | UI and game loop: Plan, Reveal, Battle and Recap screens. |
+| `src/game/match.js` | Match flow: shop, pool, zones and roles, cards, the Titan, random defense layout, AI drafters, income, Sudden Flag. |
+| `src/render/renderer.js` | Flat vector canvas renderer: baked terrain with rocks and lava cracks, units, shots, trails, effects.
+| `src/render/sprites.js` | The trooper sprites from the art-direction mock, cached per team, class, pose and facing. | |
+| `src/main.js` | UI and game loop: card pick, bottom bar, drag and drop (mouse and touch), Reveal, Battle and Recap. |
 | `src/audio/synth.js` | Placeholder sounds made in code, used for any audio slot that has no file yet. |
 | `src/audio/manifest.js` | Every audio slot and its file names. Real files in `public/audio/` replace the placeholder sounds. |
 | `src/audio/AudioManager.js` | Web Audio playback: volume buses, random takes, pitch spread, cooldowns, announcer queue, music crossfade. |

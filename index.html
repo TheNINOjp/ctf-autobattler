@@ -2,40 +2,42 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#101015" />
     <title>Banner Rush playtest</title>
-    <meta name="claude:search" content="A playable capture-the-flag auto-battler. You draft a squad of armored jump-troopers, give each one an order and a route, then watch them race for the enemy flag on a top-down flat vector map against an AI drafter. Includes a shop, merges, gold sinks like a Titan and orbital call-ins, and random defenses each match." />
+    <meta name="claude:search" content="A playable capture-the-flag auto-battler in a flat vector style. You buy armored jump-troopers from a bottom shop bar, drag them into lanes or a flank teleporter on the map, pick one free roguelike card each round (tactics, call-ins or buildings), then watch them race for the enemy flag against an AI drafter. Works with touch on phones in landscape." />
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <header id="topbar">
-      <div class="brand">Banner Rush <span class="tag">playtest build</span></div>
-      <div class="score"><span class="red" id="score-red">0</span><span class="sep">:</span><span class="blue" id="score-blue">0</span></div>
-      <div class="status"><span id="round-label">Round 1</span> · <span id="phase-label">Plan</span> <span id="clock"></span></div>
-      <div class="top-actions">
-        <button id="help-btn" title="How to play">How to play</button>
-        <button id="mute" title="Mute (M)">Sound on</button>
+    <div id="app">
+      <div id="stage">
+        <canvas id="game"></canvas>
+        <div id="hud-top">
+          <div id="scoreboard">
+            <div class="sb red"><span class="nm">YOU</span><span class="pips" id="pips-red"></span></div>
+            <div class="sb mid"><div id="round-label">ROUND 1</div><div id="clock">PLAN</div></div>
+            <div class="sb blue"><span class="pips" id="pips-blue"></span><span class="nm">ENEMY</span></div>
+          </div>
+          <div id="flagline"><span id="flag-red" class="chip"></span><span id="flag-blue" class="chip"></span></div>
+        </div>
+        <div id="hud-tr">
+          <button id="help-btn" title="How to play">?</button>
+          <button id="mute" title="Sound (M)">♪</button>
+          <button id="full" title="Full screen">⛶</button>
+        </div>
+        <div id="feed"></div>
+        <div id="hint"></div>
+        <div id="banner" hidden></div>
+        <div id="pop" hidden></div>
+        <div id="modal" hidden></div>
       </div>
-    </header>
-    <main id="layout">
-      <section class="stage-wrap">
-        <div class="stage">
-          <canvas id="game"></canvas>
-          <div id="banner" hidden></div>
-          <div id="modal" hidden></div>
-        </div>
-        <div id="battle-bar" hidden>
-          <button id="pause" title="Pause (Space)">Pause</button>
-          <button data-speed="1" class="on">1×</button>
-          <button data-speed="2">2×</button>
-          <button data-speed="4">4×</button>
-          <button id="skip" title="Finish the battle instantly">Skip to end</button>
-          <span id="carrier-status"></span>
-        </div>
-      </section>
-      <aside id="side"></aside>
-    </main>
+      <div id="bar"></div>
+    </div>
+    <div id="ghost" hidden><canvas></canvas><span></span></div>
+    <div id="rotate"><div><b>Turn your phone sideways</b><p>Banner Rush plays in landscape.</p><button id="rotate-ok">Play anyway</button></div></div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

@@ -1,7 +1,8 @@
 // Flat vector renderer for Banner Rush: draws the map, units, shots and effects on a 2D canvas in world units
 // (1040 x 560), scaled to fit. The terrain is baked once per battle into an offscreen canvas.
 
-import { MW, MH, GW, GH, TILE, WALL, UNITS, STATIC, mirror, CFG } from "../game/sim.js";
+import { MW, MH, GW, GH, TILE, WALL, UNITS, STATIC, mirror, CFG, makeRng, RADIUS } from "../game/sim.js";
+import { TC, drawTrooper, bodyHeight } from "./sprites.js";
 
 export const PAL = {
   bg: "#101015", gulch: "#1b1824", gulch2: "#221e2d", valley: "#2e2733", valley2: "#342c39", anvil: "#40364a",
@@ -54,6 +55,13 @@ export class Renderer {
     return [((cx - r.left) * dpr - this.ox) / this.scale, ((cy - r.top) * dpr - this.oy) / this.scale];
   }
 
+  /** World -> CSS px relative to the canvas box. */
+  toScreen(x, y) {
+    const r = this.canvas.getBoundingClientRect();
+    const dpr = this.canvas.width / (r.width || 1);
+    return [(this.ox + x * this.scale) / dpr, (this.oy + y * this.scale) / dpr];
+  }
+
   // ── terrain ────────────────────────────────────────────────
   bake(map, pads = [], extras = {}) {
     const S = 2;
@@ -68,10 +76,20 @@ export class Renderer {
       for (let col = 0; col < GW; col++) {
         const i = r * GW + col, l = map.lv[i];
         if (l === WALL) continue;
-        g.fillStyle = map.ramp[i] ? ((r + col) % 2 ? PAL.ramp : PAL.ramp2) : levelColor(l);
-        if (!map.ramp[i] && l === 2 && (r + col) % 2) g.fillStyle = PAL.base2;
-        if (!map.ramp[i] && l === 0 && (Math.floor(col / 4) + Math.floor(r / 4)) % 2) g.fillStyle = PAL.valley2;
-        g.fillRect(col * TILE, r * TILE, TILE + 0.5, TILE + 0.5);
+        const x0 = col * TILE, y0 = r * TILE;
+        if (map.ramp[i]) {
+          g.fillStyle = PAL.ramp; g.fillRect(x0, y0, TILE + 0.5, TILE + 0.5);
+          g.fillStyle = PAL.ramp2; g.fillRect(x0, y0 + ((r + col) % 2 ? 3 : 9), TILE + 0.5, 3);
+        } else if (l >= 1.5 && l < 2.5) {
+          // base deck: rounded floor tiles like the mock
+          g.fillStyle = "#323849"; g.fillRect(x0, y0, TILE + 0.5, TILE + 0.5);
+          g.fillStyle = (r + col) % 2 ? PAL.base2 : "#434c5f"; roundRect(g, x0 + 1, y0 + 1, TILE - 2, TILE - 2, 2.5); g.fill();
+          g.fillStyle = "#56627a"; g.fillRect(x0 + 2, y0 + 1, TILE - 4, 1.2);
+        } else {
+          g.fillStyle = levelColor(l);
+          if (l >= -0.5 && l < 0.5 && (Math.floor(col / 4) + Math.floor(r / 4)) % 2) g.fillStyle = PAL.valley2;
+          g.fillRect(x0, y0, TILE + 0.5, TILE + 0.5);
+        }
       }
     }
     // gulch lanes + lava river
@@ -84,13 +102,16 @@ export class Renderer {
     g.stroke();
     g.strokeStyle = PAL.lava2; g.lineWidth = 3; g.stroke();
     g.restore();
+    this.decor(g, map, pads);
     // cliff faces: darker band on the south edge of any drop, highlight on the north edge of a rise
     for (let r = 0; r < GH - 1; r++) {
       for (let col = 0; col < GW; col++) {
         const a = map.lv[r * GW + col], b = map.lv[(r + 1) * GW + col];
         if (a === WALL || b === WALL) continue;
         if (a - b >= 0.99 && !map.ramp[r * GW + col] && !map.ramp[(r + 1) * GW + col]) {
-          g.fillStyle = PAL.face; g.fillRect(col * TILE, (r + 1) * TILE, TILE + 0.5, 6);
+          const fh = Math.min(12, 5 + (a - b) * 3);
+          g.fillStyle = PAL.face; g.fillRect(col * TILE, (r + 1) * TILE, TILE + 0.5, fh);
+          g.fillStyle = "#2a2230"; for (let k = 2; k < TILE; k += 6) g.fillRect(col * TILE + k, (r + 1) * TILE + 1, 2, fh - 2);
           g.fillStyle = PAL.faceHi; g.fillRect(col * TILE, (r + 1) * TILE - 2, TILE + 0.5, 2);
         }
       }
@@ -163,6 +184,51 @@ export class Renderer {
     g.fillText("HIGH ROAD", 520, 30); g.fillText("NORTH LANE", 520, 134); g.fillText("THE ANVIL", 520, 252);
     g.fillText("SOUTH LANE", 520, 424); g.fillText("THE GULCH", 520, 552);
     this.bg = c;
+  }
+
+  decor(g, map, pads) {
+    const rng = makeRng(4242);
+    const lvAt = (x, y) => { const c = Math.floor(x / TILE), r = Math.floor(y / TILE); return c < 0 || r < 0 || c >= GW || r >= GH ? WALL : map.lv[r * GW + c]; };
+    const rampAt = (x, y) => map.ramp[Math.floor(y / TILE) * GW + Math.floor(x / TILE)];
+    const clear = (x, y) => pads.every(([px, py]) => Math.hypot(px - x, py - y) > 38 && Math.hypot(MW - px - x, py - y) > 38) && Math.hypot(x - 520, y - 285) > 60;
+    const both = (fn, x, y, ...a) => { fn(x, y, ...a); fn(MW - x, y, ...a, true); };
+    // soft blotches on the valley floor
+    for (let i = 0; i < 18; i++) {
+      const x = 120 + rng() * 400, y = 130 + rng() * 330;
+      if (lvAt(x, y) !== 0) continue;
+      both((px, py) => { g.fillStyle = "rgba(61,52,65,0.55)"; g.beginPath(); g.ellipse(px, py, 30 + (i % 4) * 9, 14 + (i % 3) * 6, 0, 0, Math.PI * 2); g.fill(); }, x, y);
+    }
+    // lava cracks
+    const crack = (x, y, pts, flip) => {
+      g.save(); g.shadowColor = PAL.lava; g.shadowBlur = 6; g.strokeStyle = PAL.lava; g.lineWidth = 1.6; g.lineCap = "round"; g.lineJoin = "round";
+      g.beginPath(); g.moveTo(x, y);
+      for (const [dx, dy] of pts) g.lineTo(x + (flip ? -dx : dx), y + dy);
+      g.stroke(); g.restore();
+    };
+    for (let i = 0; i < 26; i++) {
+      const x = 110 + rng() * 400, y = 120 + rng() * 360;
+      const pts = []; let cx = 0, cy = 0;
+      for (let k = 0; k < 4; k++) { cx += (rng() - 0.3) * 16; cy += (rng() - 0.5) * 14; pts.push([cx, cy]); }
+      if (lvAt(x, y) !== 0 || lvAt(x + cx, y + cy) !== 0 || rampAt(x, y) || !clear(x, y)) continue;
+      both(crack, x, y, pts);
+    }
+    // rocks
+    const rock = (x, y, sz, flip) => {
+      const k = flip ? -1 : 1;
+      const p = [[-1, 0.2], [-0.7, -0.55], [0.1, -0.8], [0.85, -0.4], [1, 0.25], [0.3, 0.55], [-0.6, 0.5]];
+      g.fillStyle = "rgba(0,0,0,0.3)"; g.beginPath(); g.ellipse(x + 1, y + sz * 0.5, sz * 1.05, sz * 0.35, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#352c35"; g.beginPath(); p.forEach(([a, b], j) => (j ? g.lineTo(x + a * sz * k, y + b * sz) : g.moveTo(x + a * sz * k, y + b * sz))); g.closePath(); g.fill();
+      g.fillStyle = "#4a3e47"; g.beginPath(); p.slice(0, 5).forEach(([a, b], j) => (j ? g.lineTo(x + a * sz * k, y + b * sz * 0.85 - 1) : g.moveTo(x + a * sz * k, y + b * sz * 0.85 - 1))); g.closePath(); g.fill();
+      g.fillStyle = "#5e4f58"; g.beginPath(); g.moveTo(x - 0.6 * sz * k, y - 0.5 * sz); g.lineTo(x + 0.1 * sz * k, y - 0.78 * sz); g.lineTo(x + 0.7 * sz * k, y - 0.4 * sz); g.lineTo(x, y - 0.25 * sz); g.closePath(); g.fill();
+    };
+    for (let i = 0; i < 120; i++) {
+      const x = 20 + rng() * 495, y = 100 + rng() * 440;
+      const l = lvAt(x, y), sz = 3 + rng() * (l === -1 ? 8 : 6);
+      if (!(l === 0 || l === -1 || l === 3) || rampAt(x, y) || !clear(x, y)) continue;
+      if (l === -1 && y > 515) continue;
+      if (lvAt(x - sz, y) !== l || lvAt(x + sz, y) !== l || lvAt(x, y - sz) !== l || lvAt(x, y + sz) !== l) continue;
+      both(rock, x, y, sz);
+    }
   }
 
   // ── frame ──────────────────────────────────────────────────
@@ -378,57 +444,90 @@ function drawFlag(g, x0, y0, team, loose, time) {
   }
   g.restore();
 }
-const VIS = 1.6; // units are drawn bigger than their physics bodies so they read at full-map zoom
+function drawStatic(g, cls, team, x, y, face, hurt) {
+  const C = TC[team], ink = "#15131d";
+  g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.ellipse(x, y + 7, 14, 5, 0, 0, Math.PI * 2); g.fill();
+  g.lineJoin = "round";
+  const base = () => {
+    if (cls === "sentry") { g.beginPath(); g.moveTo(x, y - 9); g.lineTo(x + 13, y + 1); g.lineTo(x, y + 10); g.lineTo(x - 13, y + 1); g.closePath(); }
+    else if (cls === "mortar") { g.beginPath(); g.ellipse(x, y + 2, 13, 9, 0, 0, Math.PI * 2); }
+    else roundRect(g, x - 12, y - 7, 24, 16, 4);
+  };
+  base(); g.strokeStyle = ink; g.lineWidth = 4; g.stroke();
+  g.fillStyle = hurt ? "#fff" : "#2a2d38"; g.fill();
+  g.fillStyle = C.d; g.fillRect(x - 9, y + 4, 18, 2.5);
+  // barrel
+  g.save(); g.translate(x, y - 3); g.rotate(face);
+  const len = cls === "mortar" ? 8 : cls === "sentry" ? 12 : 15, th = cls === "mortar" ? 7 : 4;
+  g.fillStyle = ink; roundRect(g, -1, -th / 2 - 1.5, len + 3, th + 3, 2); g.fill();
+  g.fillStyle = "#1f2129"; roundRect(g, 0, -th / 2, len, th, 1.5); g.fill();
+  g.fillStyle = C.g; g.fillRect(len - 2.5, -th / 2, 2.5, th);
+  g.restore();
+  // head
+  g.fillStyle = ink; g.beginPath(); g.arc(x, y - 3, cls === "mortar" ? 7 : 8, 0, Math.PI * 2); g.fill();
+  g.fillStyle = hurt ? "#fff" : C.m; g.beginPath(); g.arc(x, y - 3, cls === "mortar" ? 5.5 : 6.5, 0, Math.PI * 2); g.fill();
+  g.fillStyle = C.core; g.beginPath(); g.arc(x + Math.cos(face) * 2.5, y - 3 + Math.sin(face) * 2.5, 2, 0, Math.PI * 2); g.fill();
+}
+
 function drawUnit(g, u, x, y, battle, time) {
   const T = TEAM[u.team];
-  const r = u.rad * VIS;
   const hurt = battle.t - u.hurtT < 0.12;
   if (u.isStatic) {
-    g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.ellipse(x, y + 4, r + 2, 5, 0, 0, Math.PI * 2); g.fill();
-    g.save(); g.translate(x, y - 2); g.rotate(u.face);
-    g.fillStyle = T.l; g.fillRect(0, -2, u.cls === "mortar" ? 8 : 14, 4); g.restore();
-    if (u.cls === "sentry") {
-      g.fillStyle = hurt ? "#fff" : T.d; g.strokeStyle = T.l; g.lineWidth = 1.8;
-      g.beginPath(); g.moveTo(x, y - 13); g.lineTo(x + 12, y); g.lineTo(x, y + 11); g.lineTo(x - 12, y); g.closePath(); g.fill(); g.stroke();
-    } else {
-      g.fillStyle = hurt ? "#fff" : T.d; g.strokeStyle = T.l; g.lineWidth = 1.8;
-      roundRect(g, x - 12, y - 12, 24, 21, 4); g.fill(); g.stroke();
-    }
-    g.fillStyle = "#fff"; g.font = "bold 10px Fredoka, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(GLYPH[u.cls], x, y - 1);
-    hpBar(g, x, y - 19, 22, u.hp / u.maxhp, T.l);
+    drawStatic(g, u.cls, u.team, x, y, u.face, hurt);
+    hpBar(g, x, y - 16, 22, u.hp / u.maxhp, T.l);
     return;
   }
-  // shadow
-  g.fillStyle = "rgba(0,0,0,0.35)"; g.beginPath(); g.ellipse(x, y + r * 0.55, r * 1.05, r * 0.45, 0, 0, Math.PI * 2); g.fill();
+  const H = bodyHeight(u.rad);
+  const fy = y + u.rad * 0.7;
+  const v = Math.hypot(u.vx || 0, u.vy || 0);
+  const moving = v > 20;
+  const flip = moving && Math.abs(u.vx) > 6 ? u.vx < 0 : Math.cos(u.face) < 0;
+  const pose = u.carrying ? "carrier" : moving ? "run" : "idle";
+  const bob = moving ? Math.abs(Math.sin(time * 13 + (u.uid.length * 1.7))) * H * 0.035 : 0;
+  // shadow + team ring
+  g.fillStyle = "rgba(0,0,0,0.38)"; g.beginPath(); g.ellipse(x, fy, u.rad * 1.35, u.rad * 0.5, 0, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = hexA(T.g, 0.85); g.lineWidth = 1.6; g.beginPath(); g.ellipse(x, fy, u.rad * 1.35, u.rad * 0.5, 0, 0, Math.PI); g.stroke();
   // carrier beam
   if (u.carrying) {
     const o = TEAM[u.team === "red" ? "blue" : "red"];
-    g.save(); g.globalAlpha = 0.35;
-    const grd = g.createLinearGradient(x, y - 90, x, y);
+    g.save(); g.globalAlpha = 0.3;
+    const grd = g.createLinearGradient(x, fy - 110, x, fy);
     grd.addColorStop(0, "rgba(255,255,255,0)"); grd.addColorStop(1, o.g);
-    g.fillStyle = grd; g.fillRect(x - 5, y - 90, 10, 90); g.restore();
+    g.fillStyle = grd; g.fillRect(x - 6, fy - 110, 12, 110); g.restore();
   }
-  if (battle.t < u.shieldUntil) { g.strokeStyle = hexA(PAL.teal, 0.8); g.lineWidth = 2; g.beginPath(); g.arc(x, y, r + 4, 0, Math.PI * 2); g.stroke(); }
-  // body
-  g.save(); g.translate(x, y); g.rotate(u.face);
-  g.fillStyle = T.dk;
-  g.fillRect(r * 0.3, -2, r * 0.95, 4); // gun
-  g.restore();
-  g.fillStyle = hurt ? "#ffffff" : T.m; g.strokeStyle = T.dk; g.lineWidth = 1.6;
-  g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); g.stroke();
-  g.fillStyle = hexA("#ffffff", 0.22); g.beginPath(); g.arc(x - r * 0.3, y - r * 0.35, r * 0.45, 0, Math.PI * 2); g.fill();
-  if (u.cls === "titan") { g.strokeStyle = PAL.amber; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r + 2.5, 0, Math.PI * 2); g.stroke(); }
-  if (battle.t < u.unfoldUntil) { g.strokeStyle = hexA("#ffffff", 0.7); g.setLineDash([2, 2]); g.beginPath(); g.arc(x, y, r + 3, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); }
-  g.fillStyle = "#fff"; g.font = `700 ${u.cls === "titan" ? 15 : 10.5}px Fredoka, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
-  g.fillText(GLYPH[u.cls], x, y + 0.5);
-  hpBar(g, x, y - r - 6, Math.max(14, r * 2), u.hp / u.maxhp, T.l);
-  if (u.star > 1) { g.fillStyle = PAL.gold; g.font = "700 8px sans-serif"; g.fillText("★".repeat(u.star), x, y - r - 10); }
+  const cy = fy - H * 0.45;
+  if (battle.t < u.shieldUntil) { g.strokeStyle = hexA(PAL.teal, 0.8); g.lineWidth = 2; g.beginPath(); g.arc(x, cy, H * 0.55, 0, Math.PI * 2); g.stroke(); }
+  if (u.cls === "titan") { g.strokeStyle = hexA(PAL.amber, 0.7); g.lineWidth = 2; g.beginPath(); g.ellipse(x, fy, u.rad * 1.7, u.rad * 0.65, 0, 0, Math.PI * 2); g.stroke(); }
+  // flag on the carrier's back
   if (u.carrying) {
     const o = u.team === "red" ? "blue" : "red";
-    g.strokeStyle = "#e6e3ee"; g.lineWidth = 1.4; g.beginPath(); g.moveTo(x + 2, y - r + 1); g.lineTo(x + 2, y - r - 16); g.stroke();
-    g.fillStyle = TEAM[o].m; g.beginPath(); g.moveTo(x + 2, y - r - 16); g.lineTo(x + 14, y - r - 12); g.lineTo(x + 2, y - r - 8); g.closePath(); g.fill();
+    const bx = x + (flip ? 1 : -1) * H * 0.22, top = fy - H * 1.25;
+    g.strokeStyle = "#15131d"; g.lineWidth = 3; g.beginPath(); g.moveTo(bx, fy - H * 0.35); g.lineTo(bx, top); g.stroke();
+    g.strokeStyle = "#e6e3ee"; g.lineWidth = 1.5; g.stroke();
+    const d = flip ? 1 : -1, w = Math.sin(time * 10) * 1.5;
+    g.fillStyle = TEAM[o].m; g.strokeStyle = TEAM[o].dk; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(bx, top); g.quadraticCurveTo(bx + d * 9, top + 1 + w, bx + d * 17, top + 4); g.lineTo(bx, top + 10); g.closePath(); g.fill(); g.stroke();
   }
+  drawTrooper(g, u.cls, u.team, x, fy - bob, H, { pose, flip, flash: hurt });
+  if (battle.t < u.unfoldUntil) { g.strokeStyle = hexA("#ffffff", 0.7); g.setLineDash([2, 2]); g.beginPath(); g.arc(x, cy, H * 0.6, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); }
+  hpBar(g, x, fy - H - 5, Math.max(16, u.rad * 2.4), u.hp / u.maxhp, T.l);
+  if (u.star > 1) { g.fillStyle = PAL.gold; g.font = "700 7px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("★".repeat(u.star), x, fy - H - 9); }
 }
+
+/** A board unit drawn on the plan screen (no battle state). */
+export function drawPlanUnit(g, cls, team, x, y, { star = 1, alpha = 1, ring = null } = {}) {
+  const rad = RADIUS[UNITS[cls]?.weight] ?? 8;
+  const H = bodyHeight(rad), fy = y + rad * 0.7;
+  g.save(); g.globalAlpha = alpha;
+  g.fillStyle = "rgba(0,0,0,0.38)"; g.beginPath(); g.ellipse(x, fy, rad * 1.35, rad * 0.5, 0, 0, Math.PI * 2); g.fill();
+  if (ring) { g.strokeStyle = ring; g.lineWidth = 2; g.beginPath(); g.ellipse(x, fy, rad * 1.8, rad * 0.75, 0, 0, Math.PI * 2); g.stroke(); }
+  g.restore();
+  drawTrooper(g, cls, team, x, fy, H, { flip: team === "blue", alpha });
+  if (star > 1) { g.fillStyle = PAL.gold; g.font = "700 8px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("★".repeat(star), x, fy - H - 4); }
+  return H;
+}
+export { drawStatic };
+
 function hpBar(g, x, y, w, f, color) {
   g.fillStyle = "rgba(10,8,14,0.8)"; g.fillRect(x - w / 2 - 0.5, y - 0.5, w + 1, 3);
   g.fillStyle = f > 0.35 ? color : "#ff4a3a"; g.fillRect(x - w / 2, y, w * Math.max(0, f), 2);

@@ -3,7 +3,7 @@
 import { Match } from "../src/game/match.js";
 const N = Number(process.argv[2] || 20);
 let rounds = 0, caps = 0, zero = 0;
-const wins = {};
+const wins = {}, picks = {};
 const styles = ["speed", "control", "balanced"];
 const t0 = Date.now();
 for (let i = 0; i < N; i++) {
@@ -12,13 +12,15 @@ for (let i = 0; i < N; i++) {
   m.players.red.human = false; m.players.red.style = red;
   while (!m.winner) {
     m.nextRound();
-    if (!m.sudden) m.players.red.aiPlan(m.pool, m.round); else { m.players.red.aiSinks(m.round, true, true); m.players.red.aiOrders(); }
+    if (!m.sudden) m.players.red.aiPlan(m.pool, m.round); else m.players.red.aiZones();
+    m.players.red.aiPickCard(m.cards);
     const b = m.makeBattle(() => {});
     while (!b.over) b.step();
     const r = m.endRound();
     rounds++; caps += r.caps.red + r.caps.blue; if (!(r.caps.red + r.caps.blue)) zero++;
   }
+  for (const p of Object.values(m.players)) for (const c of p.picks) picks[c] = (picks[c] || 0) + 1;
   const w = m.winner === "red" ? red : m.winner === "blue" ? blue : "draw";
   wins[w] = (wins[w] || 0) + 1;
 }
-console.log({ matches: N, rounds, capsPerRound: +(caps / rounds).toFixed(2), zeroRounds: +(zero / rounds).toFixed(2), wins, secs: (Date.now() - t0) / 1000 });
+console.log({ matches: N, rounds, capsPerRound: +(caps / rounds).toFixed(2), zeroRounds: +(zero / rounds).toFixed(2), wins, picks, secs: (Date.now() - t0) / 1000 });

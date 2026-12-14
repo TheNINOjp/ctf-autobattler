@@ -216,10 +216,11 @@ export class GameMap {
   }
 
   /** Dijkstra distance from every cell to the goal cell (cached). */
-  fieldTo(goal) {
-    let f = this.fields.get(goal);
+  fieldTo(goal, noJets = false) {
+    const key = noJets ? -1 - goal : goal;
+    let f = this.fields.get(key);
     if (f) return f;
-    f = new Float32Array(GW * GH).fill(1e9);
+    f = new Float64Array(GW * GH).fill(1e9);
     f[goal] = 0;
     const heap = new MinHeap();
     heap.push(0, goal);
@@ -227,11 +228,12 @@ export class GameMap {
       const [d, b] = heap.pop();
       if (d > f[b]) continue;
       for (const [a, kind, w] of this.rev[b]) {
+        if (noJets && (kind === "jet1" || kind === "jet2")) continue;
         const nd = d + w + EDGE_EXTRA[kind];
         if (nd < f[a]) { f[a] = nd; heap.push(nd, a); }
       }
     }
-    this.fields.set(goal, f);
+    this.fields.set(key, f);
     return f;
   }
 
@@ -280,10 +282,10 @@ class MinHeap {
 // ── entities ─────────────────────────────────────────────────
 let UID = 0;
 export class Unit {
-  constructor({ team, cls, order = "hold", route = "north", star = 1, gear = 0, home = null, uid = null }) {
+  constructor({ team, cls, order = "hold", route = "north", star = 1, gear = 0, home = null, uid = null, lane = null }) {
     this.uid = uid ?? `${team[0]}_${cls}${++UID}`;
     this.team = team; this.cls = cls; this.order = order; this.route = route;
-    this.star = star; this.gear = gear;
+    this.star = star; this.gear = gear; this.lane = lane;
     this.home = home ?? mirror(CFG.spawn, team);
     this.x = this.home[0]; this.y = this.home[1];
     this.vx = 0; this.vy = 0;
@@ -350,7 +352,7 @@ export class Battle {
         u.alive = false;
         u.respawnAt = CFG.podTime - (this.tactics[u.team] === "early_drop" ? 2 : 0);
       } else {
-        // everyone starts on their post (raiders and escorts at the spawn pad); the Titan walks out from its base
+        // everyone starts where they were placed in Plan; the Titan walks out from its base
         [u.x, u.y] = u.order === "siege" ? mirror([150, 285], u.team) : u.home;
       }
     }
@@ -433,7 +435,8 @@ export class Battle {
       if (mates.length) {
         let m = mates[0], best = 1e9;
         for (const v of mates) {
-          const s = (v.carrying ? 0 : 1e6) + hypot(v.x - u.x, v.y - u.y);
+          // stick with the raider in your own lane, unless someone has the flag
+          const s = (v.carrying ? 0 : 1e6) + (u.lane && v.route !== u.lane && !v.carrying ? 5e5 : 0) + hypot(v.x - u.x, v.y - u.y);
           if (s < best) { best = s; m = v; }
         }
         return [m.x - (u.team === "red" ? 20 : -20), m.y + 10];
@@ -496,7 +499,7 @@ export class Battle {
     let cur = map.cellOf(u.x, u.y);
     if (map.lv[cur] === WALL) { u.y -= 4; cur = map.cellOf(u.x, u.y); }
     const goal = map.walkableGoal(gx, gy);
-    const field = map.fieldTo(goal);
+    const field = map.fieldTo(goal, u.cls === "titan");
     let tx, ty;
     if (cur === goal || hypot(gx - u.x, gy - u.y) < 14) {
       tx = gx; ty = gy;
@@ -504,11 +507,16 @@ export class Battle {
     } else {
       let best = -1, bk = null, bd = 1e9;
       for (const [b, kind, w] of map.nb[cur]) {
-        if ((kind === "jet1" || kind === "jet2") && (u.energy < (kind === "jet1" ? 30 : 60) || u.cls === "titan")) continue;
+        if ((kind === "jet1" || kind === "jet2") && u.cls === "titan") continue;
         const d = field[b] + w + EDGE_EXTRA[kind];
         if (d < bd) { best = b; bk = kind; bd = d; }
       }
-      if (best < 0) { tx = gx; ty = gy; }
+      const lowJet = (bk === "jet1" || bk === "jet2") && u.energy < (bk === "jet1" ? 30 : 60);
+      if (best < 0 || bd >= 1e8) { tx = gx; ty = gy; }
+      else if (lowJet) {
+        // wait at the foot of the jump for the tank to refill instead of wandering off
+        [tx, ty] = map.center(cur);
+      }
       else {
         [tx, ty] = map.center(best);
         if (bk === "jet1" || bk === "jet2" || bk === "vent") {
@@ -660,6 +668,12 @@ export class Battle {
     if (s > c) { u.vx *= c / s; u.vy *= c / s; }
   }
 
+  /** Move a unit by (dx, dy) only if that doesn't push it into a wall or up a cliff. */
+  nudge(u, dx, dy) {
+    const a = this.map.cellOf(u.x, u.y), b = this.map.cellOf(u.x + dx, u.y + dy);
+    if (a === b || this.map.edgeOk(a, b, false)) { u.x += dx; u.y += dy; }
+  }
+
   collide() {
     const al = this.units.filter((u) => u.alive);
     for (let i = 0; i < al.length; i++) {
@@ -674,12 +688,12 @@ export class Battle {
           if (a.isStatic && b.isStatic) continue;
           const m = a.isStatic ? b : a;
           const sg = m === b ? 1 : -1;
-          m.x += sg * nx * ov; m.y += sg * ny * ov;
+          this.nudge(m, sg * nx * ov, sg * ny * ov);
           continue;
         }
         const ma = a.mass, mb = b.mass;
-        a.x -= (nx * ov * mb) / (ma + mb); a.y -= (ny * ov * mb) / (ma + mb);
-        b.x += (nx * ov * ma) / (ma + mb); b.y += (ny * ov * ma) / (ma + mb);
+        this.nudge(a, (-nx * ov * mb) / (ma + mb), (-ny * ov * mb) / (ma + mb));
+        this.nudge(b, (nx * ov * ma) / (ma + mb), (ny * ov * ma) / (ma + mb));
         if (a.team === b.team) continue;
         const rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
         if (rel <= 0) continue;
