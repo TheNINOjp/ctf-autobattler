@@ -32,7 +32,8 @@ node scripts/sim-check.mjs 20   # headless AI-vs-AI matches with the real game c
   and a carrier only escapes home through the Gulch when no enemy guards it.
 - **Counterplay instead of caps:** each unit deals +75% damage to the types it counters (`STRONG_VS` in sim.js):
   guards and Arcwrights beat raiders, raiders dive snipers and support, Lancers and Breachers crack heavies.
-  Against raiders the bonus is anti-swarm: it scales with how many raiders run together (a lone one takes +10%).
+  Against raiders the bonus is anti-swarm: it scales with how many raiders run together, and a squad that is mostly raiders (3 or
+  more) takes all of it everywhere and loses its flag-carrier perks. A lone raider in a mixed squad takes none.
   The AI scouts your last squad and unlocks or buys counters, and trades spare raiders for guards against a rush.
 - **Duel arena (⚔):** pick two units (ability and stars too) and watch them fight one on one in the Anvil.
 - **Lane spread:** raiders on the same route take different lines across the lane instead of running single file.
