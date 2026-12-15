@@ -15,17 +15,28 @@ export const CFG = {
   friction: 0.3, glideFriction: 0.1,
   slopeAcc: 90, dropBonusPerLevel: 20,
   padBoost: 80,
-  carrierCap: 0.85,
+  carrierCap: 1.0, // carrier top speed vs normal (was 0.85: carriers were caught too easily)
   flagReturn: 10,
   pushDrop: 150,
   speedScale: 1.25,
   standX: 110,
   spawn: [38, 395],
-  grabSurge: 60, grabShield: 1.0,
+  grabSurge: 60, grabShield: 2.5, // grab shield: half damage, can't be knocked loose, slips through enemies
   winCaps: 3,
   titanRespawn: 12,
   strikeWarn: 1.2, strikeDmg: 50, strikeR: 40, strikePush: 150, strikeTimes: [12, 27, 42],
   supplyT: 25, speedField: 1.15,
+  // counter bonus: flat vs most types; vs raiders it scales with pack size up to raiderCounterMult
+  counterMult: 1.75, raiderCounterMult: 1.75,
+  swarmFrom: 3, swarmStep: 0.25, // each raider a team fields past swarmFrom adds this share of the raider counter bonus to all its raiders
+  raiderCounterLone: 0.15, // share of the raider counter bonus a lone raider takes (a pack of 4 takes all of it)
+  carrierArmor: 0.8, // damage taken while carrying the flag
+  perksFromStandOnly: false,
+  perkPackMax: 99, // carrier perks only while at most this many raiders (carrier included) run together
+  grabHealTo: 1, // grabbing the flag heals the carrier to at least this share of max HP
+  carrierHitFloor: 0.85, // a flag carrier that gets hit slows to this share of its base speed (others: 0.6)
+  grabSteady: true, // while the grab shield is up, pushes can't knock the flag loose and enemies don't block
+  defendMax: 3, // most units a player may put in the Defend zone (0 = no limit), so locked defenses can't stack forever
 };
 
 export const STAR = { 1: 1.0, 2: 1.6, 3: 2.3 };
@@ -40,7 +51,7 @@ export const UNITS = {
   bulwark:     { cost: 2, weight: "heavy", hp: 140, speed: 32, weapon: "grenade", interval: 1.6, range: 110, aim: 6 },
   warden:      { cost: 2, weight: "medium", hp: 80, speed: 42, weapon: "shard", interval: 1.2, range: 80, aim: 5 },
   interceptor: { cost: 3, weight: "medium", hp: 90, speed: 44, weapon: "needle", interval: 1.0, range: 90, aim: 4 },
-  lancer:      { cost: 1, weight: "light", hp: 55, speed: 46, weapon: "lance", interval: 2.2, range: 240, aim: 1.2 },
+  lancer:      { cost: 3, weight: "light", hp: 55, speed: 46, weapon: "lance", interval: 2.2, range: 240, aim: 1.2 },
   arcwright:   { cost: 3, weight: "heavy", hp: 110, speed: 32, weapon: "shell", interval: 3.0, range: 280, aim: 5 },
   rigger:      { cost: 2, weight: "medium", hp: 75, speed: 42, weapon: "canister", interval: 1.5, range: 100, aim: 5 },
   titan:       { cost: 7, weight: "titan", hp: 240, speed: 24, weapon: "cannon", interval: 5.0, range: 280, aim: 4 },
@@ -50,7 +61,7 @@ export const UNITS = {
 };
 // Counterplay: each unit deals bonus damage to the types it counters. A rough triangle:
 // guards and splash beat raiders, raiders dive the back line, snipers and breachers crack heavies.
-export const COUNTER_MULT = 1.75;
+export const COUNTER_MULT = CFG.counterMult;
 export const STRONG_VS = {
   dasher: ["lancer", "arcwright", "rigger"],
   breacher: ["bulwark", "warden", "turret"],
@@ -921,6 +932,8 @@ export class Battle {
           this.nudge(m, sg * nx * ov, sg * ny * ov);
           continue;
         }
+        // a carrier inside its grab shield slips through enemy bodies
+        if (a.team !== b.team && (this.steady(a) || this.steady(b))) continue;
         const ma = a.mass, mb = b.mass;
         if (a.team === b.team) {
           // teammates give way: a carrier is never shoved by its own side, and friendlies only half-resolve overlap
@@ -945,7 +958,7 @@ export class Battle {
           for (const [v, w] of [[a, b], [b, a]]) {
             const dv = jimp / v.mass;
             this.damage(v, 8 * (w.mass / 2), w, 0);
-            if (v.carrying && dv >= CFG.pushDrop * 0.75) this.dropFlag(v, true, w);
+            if (v.carrying && dv >= CFG.pushDrop * 0.75 && !this.steady(v)) this.dropFlag(v, true, w);
           }
         }
       }
@@ -1207,11 +1220,25 @@ export class Battle {
   /** Counter bonus. Against raiders it is anti-swarm: it grows with how many raiders run together
    *  (a lone raider takes +10%, a pack of 4 takes the full bonus). Other counters are flat. */
   counterMult(v) {
-    if (v.cls !== "dasher" && v.cls !== "breacher") return COUNTER_MULT;
+    if (v.cls !== "dasher" && v.cls !== "breacher") return CFG.counterMult;
+    // the bonus grows with the local pack, and also with how many raiders the team fields in all (a spread-out swarm)
+    const local = CFG.raiderCounterLone + (this.pack(v) - 1) * 0.3;
+    const wide = (this.raiderCount(v.team) - CFG.swarmFrom) * CFG.swarmStep;
+    return 1 + (CFG.raiderCounterMult - 1) * Math.min(1, Math.max(local, wide));
+  }
+  raiderCount(team) {
+    this.raiders ??= {};
+    return (this.raiders[team] ??= this.units.filter((w) => w.team === team && (w.cls === "dasher" || w.cls === "breacher")).length);
+  }
+  /** Raiders running together within 110 px of v (v included). */
+  pack(v) {
     let n = 0;
     for (const w of this.units) if (w.alive && w.team === v.team && (w.cls === "dasher" || w.cls === "breacher") && hypot(w.x - v.x, w.y - v.y) < 110) n++;
-    return 1 + (COUNTER_MULT - 1) * Math.min(1, 0.15 + (n - 1) * 0.3);
+    return n;
   }
+  /** Carrier perks (armor, keeping pace when hit, the grab shield's slip-through) are for small raids:
+   *  a carrier running inside a big raider pack doesn't get them, like the anti-pack counter bonus. */
+  carrierPerks(v) { return v.carrying && this.pack(v) <= CFG.perkPackMax; }
 
   damage(v, dmg, src, push = 0, px = 0, py = 0) {
     if (!v.alive) return;
@@ -1222,6 +1249,7 @@ export class Battle {
       return;
     }
     if (this.t < v.shieldUntil) dmg *= 0.5;
+    if (this.carrierPerks(v)) dmg *= CFG.carrierArmor;
     if (this.t < v.markedUntil) dmg *= 1.2;
     if (src.ab === "demolition" && v.isStatic) dmg *= 1.6;
     if (STRONG_VS[src.cls]?.includes(v.cls)) dmg *= this.counterMult(v);
@@ -1233,13 +1261,15 @@ export class Battle {
     src.stats.dmg += dmg;
     const s = src.isStatic ? 0 : v.speed();
     if (s > 0) {
-      const ns = Math.max(s > v.base * 0.6 ? v.base * 0.6 : s, s - 1.5 * dmg);
+      // a hit staggers: speed drops to 60% of base (a flag carrier keeps more of its pace)
+      const floor = v.base * (this.carrierPerks(v) ? CFG.carrierHitFloor : 0.6);
+      const ns = Math.max(s > floor ? floor : s, s - 1.5 * dmg);
       v.vx *= ns / s; v.vy *= ns / s;
     }
     this.emit("unit_hit", { unit: v.uid, team: v.team, x: v.x, y: v.y, dmg, crit: dmg >= 25 });
     if (push) {
       v.vx += (px * push) / v.mass; v.vy += (py * push) / v.mass;
-      if (v.carrying && push >= CFG.pushDrop) this.dropFlag(v, true, src);
+      if (v.carrying && push >= CFG.pushDrop && !this.steady(v)) this.dropFlag(v, true, src);
     }
     if (v.hp <= 0) this.kill(v, src);
   }
@@ -1256,6 +1286,9 @@ export class Battle {
     if (v.isStatic) v.respawnAt = 1e9;
     v.tether = null;
   }
+
+  /** A carrier still inside its grab shield keeps hold of the flag when shoved. */
+  steady(v) { return CFG.grabSteady && this.t < v.shieldUntil && this.carrierPerks(v); }
 
   dropFlag(v, forced, by = null) {
     const f = this.flags[enemyOf(v.team)];
@@ -1308,12 +1341,16 @@ export class Battle {
           }
         } else {
           if ((f.noPick.get(u.uid) || 0) > this.t || u.carrying) continue;
+          // the grab shield and patch-up only come with lifting the flag off its stand, not a loose pickup
+          const perks = (f.state === "home" || !CFG.perksFromStandOnly) && this.pack(u) <= CFG.perkPackMax;
           f.state = "carried"; f.carrier = u;
           u.carrying = true; u.phaseUsed = false;
           u.stats.grabs++;
           const [hx] = this.stand(u.team);
           u.vx += (hx > u.x ? 1 : -1) * CFG.grabSurge;
-          u.shieldUntil = this.t + CFG.grabShield;
+          // raiders usually reach the flag half dead: lifting it patches them up so the run home has a chance
+          if (perks) { u.shieldUntil = this.t + CFG.grabShield; u.hp = Math.max(u.hp, u.maxhp * CFG.grabHealTo); }
+          else u.shieldUntil = this.t + 1;
           u.escape = false; u.escapeWp = 0;
           const near = this.enemies(u).filter((v) => !v.isStatic && hypot(v.x - u.x, v.y - u.y) < 170);
           // escape through the Gulch only if nobody is guarding it

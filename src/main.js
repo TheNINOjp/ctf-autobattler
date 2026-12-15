@@ -694,12 +694,15 @@ function endDrag(e, cancel = false) {
     else if (d.zone) {
       const b = p.board.find((v) => v.id === d.id);
       if (b.zone === d.zone) return;
-      if (!p.zoneOk(d.zone)) { banner("The flank teleporter holds 2 units", 2000); return; }
+      if (!p.zoneOk(d.zone)) { banner(zoneFullText(d.zone), 2000); return; }
       p.move(d.id, d.zone);
       sound("ui_click");
       banner(roleFor(b.cls, b.zone).text, 1400);
     }
   }
+}
+function zoneFullText(zone) {
+  return zone === "defend" ? `Defend holds ${CFG.defendMax} units. Put more guards in a lane or the Gulch.` : "The flank teleporter holds 2 units";
 }
 function tryUnlock(k) {
   const p = me();
@@ -715,7 +718,7 @@ function tryBuy(d, zone) {
     banner(UNITS[k].cost > p.gold ? "Not enough gold" : `Squad is full (${BOARD_MAX}). Sell a unit, or upgrade the ones you have.`, 2000);
     return;
   }
-  if (zone && !p.zoneOk(zone)) { banner("The flank teleporter holds 2 units", 2000); return; }
+  if (zone && !p.zoneOk(zone)) { banner(zoneFullText(zone), 2000); return; }
   const r = p.buy(d.cls, zone);
   if (!r) return;
   sound("ui_click");
@@ -854,9 +857,9 @@ function showHelp() {
       h("li", {}, "Pick one free card. Both teams choose from the same set of three, and the set rotates each round: free units, then buildings (they stay all match), then power-ups (one round)."),
       h("li", {}, `Before the match, pick a free starting lineup of ${START_TYPES} unit types (one of each starts on the field) and one of four abilities for each unit type.`),
       h("li", {}, `The shop always shows all 8 unit types. Types in your lineup cost their base price. Any other type costs ${UNLOCK_COST} gold to unlock once, then its base price.`),
-      h("li", {}, `Counters: each unit deals +${Math.round((COUNTER_MULT - 1) * 100)}% damage to the types it is strong against. Guards and Arcwrights punish raiders that run in packs; a lone raider barely notices. Try match-ups in the Duel arena (⚔).`),
+      h("li", {}, `Counters: each unit deals +${Math.round((COUNTER_MULT - 1) * 100)}% damage to the types it is strong against. Against raiders the bonus tops out at +${Math.round((CFG.raiderCounterMult - 1) * 100)}% and only for packs: guards and Arcwrights punish raiders that run together; a lone raider barely notices. Try match-ups in the Duel arena (⚔).`),
       h("li", {}, `Drag units from the bar onto the map, up to ${BOARD_MAX}. Tap a card to drop it in a sensible spot. Go wide with lots of cheap units, or upgrade a few into ★★ and ★★★ (+60% / +130% HP and damage).`),
-      h("li", {}, "Where you drop a unit is its job. Raiders (Dasher, Breacher) in a lane raid down it. Anyone else in a lane escorts raiders there. The flank teleporter (max 2) sends a unit by drop pod into the enemy Gulch. Defend holds your flag; Lancer and Arcwright overwatch from Defend or the High road."),
+      h("li", {}, `Where you drop a unit is its job. Raiders (Dasher, Breacher) in a lane raid down it. Anyone else in a lane escorts raiders there. The flank teleporter (max 2) sends a unit by drop pod into the enemy Gulch. Defend holds your flag (max ${CFG.defendMax} units); Lancer and Arcwright overwatch from Defend or the High road.`),
       h("li", {}, "Units stay on the field between rounds and are locked in once a round is played: they can't move or be sold, only upgraded. Units you add this round (marked NEW) can be dragged to another zone or onto the bar to sell (full refund)."),
       h("li", {}, "Building cards (Turret, Mortar, Boost Pad) let you choose the spot: tap one of the glowing spots on your half."),
       h("li", {}, "Ready, then Reveal shows the enemy squad and card. The battle plays itself for 60 seconds."),
@@ -864,7 +867,7 @@ function showHelp() {
     h("h3", {}, "Scoring"),
     h("ul", {},
       h("li", {}, "Carry the enemy flag to your own stand while your flag is home. First to 3 captures wins; after round 4 comes Sudden Flag."),
-      h("li", {}, "Carriers can't shoot. A big push knocks the flag loose. Speed is armor: fast carriers are hard to hit."),
+      h("li", {}, `Grabbing the flag patches the carrier up to full HP and raises a ${CFG.grabShield} s grab shield: half damage, no knock-loose, and it slips through enemy bodies. After that, carriers take ${Math.round((1 - CFG.carrierArmor) * 100)}% less damage but can't shoot, and a big push knocks the flag loose.`),
       h("li", {}, "Income: 6 gold a round, +2 per capture last round, +1 if you're behind."),
     ),
     h("h3", {}, "Controls"),
