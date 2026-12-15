@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "audio:check": "node scripts/audio-check.mjs"
+    "audio:check": "node scripts/audio-check.mjs",
+    "sim:balance": "node scripts/balance-check.mjs"
   },
   "dependencies": {
     "pixelfx": "github:patch-gg/pixelfx#5294518ce7c72e48b6100a744596e0acf57f2826"

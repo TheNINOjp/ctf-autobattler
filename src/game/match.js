@@ -27,6 +27,7 @@ const HOLD_SPOTS = [[136, 280], [128, 238], [128, 322], [92, 236], [92, 324], [1
 const PERCH = { high: [[260, 80], [300, 85]], defend: [[110, 330], [100, 230]] };
 export const isRaider = (cls) => cls === "dasher" || cls === "breacher";
 export const isRanged = (cls) => cls === "lancer" || cls === "arcwright";
+const GUARDS = ["bulwark", "warden", "interceptor"]; // units that hold a flag against raiders
 
 /** What a unit does in a zone: {order, route, lane, text}. */
 export function roleFor(cls, zone) {
@@ -147,7 +148,9 @@ export class Player {
     for (const k of this.unlocked) this.addUnit(k);
   }
   addUnit(k, zone = null) {
-    const b = { id: ++BID, cls: k, star: 1, spent: UNITS[k].cost, zone: zone && this.zoneOk(zone) ? zone : this.defaultZone(k) };
+    let z = zone && this.zoneOk(zone) ? zone : this.defaultZone(k);
+    if (!this.zoneOk(z)) z = this.overflowZone(k);
+    const b = { id: ++BID, cls: k, star: 1, spent: UNITS[k].cost, zone: z };
     this.board.push(b);
     return { added: b };
   }
@@ -163,9 +166,16 @@ export class Player {
     }
     return "defend";
   }
+  /** Where a unit goes when the Defend zone is full: ranged units to the ridge, others escort the busiest raid lane. */
+  overflowZone(cls) {
+    if (isRanged(cls)) return "high";
+    const lanes = ["north", "south", "anvil"].map((z) => [z, this.board.filter((b) => b.zone === z && isRaider(b.cls)).length]);
+    return lanes.sort((a, c) => c[1] - a[1])[0][0];
+  }
   zoneOk(zone) {
     if (!ZONES[zone]) return false;
     if (zone === "flank") return this.board.filter((b) => b.zone === "flank").length < 2;
+    if (zone === "defend" && CFG.defendMax) return this.board.filter((b) => b.zone === "defend").length < CFG.defendMax;
     return true;
   }
   /** Units placed in an earlier round are committed: they can't be moved or sold, only upgraded. */
@@ -244,7 +254,7 @@ export class Player {
   aiPickCard(choices) {
     const pref = STYLES[this.style].cards;
     const want = this.want ?? STYLES[this.style].want;
-    const rank = (c) => (CARDS[c].type === "unit" ? -want[CARDS[c].cls] : pref.indexOf(c));
+    const rank = (c) => (CARDS[c].type === "unit" ? -(want[CARDS[c].cls] - 1.2 * this.countOf(CARDS[c].cls)) : pref.indexOf(c));
     const ok = choices.filter((c) => this.canPick(c)).sort((a, b) => rank(a) - rank(b));
     if (ok.length) this.pick(ok[0]);
     else this.pick("pass");
@@ -258,8 +268,17 @@ export class Player {
   /** Pre-match: pick one ability per unit type, leaning on the drafter's style. */
   aiSetup() {
     const st = STYLES[this.style];
-    const order = [...SHOP_UNITS].sort((a, b) => st.want[b] + this.rng() * 1.5 - (st.want[a] + this.rng() * 1.5));
-    const lineup = [order.find(isRaider), ...order.filter((k) => !isRaider(k))].slice(0, START_TYPES);
+    // each AI gets a per-match taste on top of its style, so lineups differ from match to match
+    this.taste = Object.fromEntries(SHOP_UNITS.map((k) => [k, this.rng() * 2.5]));
+    const w = (k) => (st.want[k] + this.taste[k]) ** 2;
+    const draw = (list) => {
+      let r = this.rng() * list.reduce((a, k) => a + w(k), 0);
+      for (const k of list) if ((r -= w(k)) <= 0) return k;
+      return list[list.length - 1];
+    };
+    // one raider and one flag guard, then the rest drawn by weight (not just the top picks)
+    const lineup = [draw(SHOP_UNITS.filter(isRaider)), draw(GUARDS)];
+    while (lineup.length < START_TYPES) lineup.push(draw(SHOP_UNITS.filter((k) => !isRaider(k) && !lineup.includes(k))));
     this.setLineup(lineup);
     const lean = STYLES[this.style].abil;
     for (const [cls, list] of Object.entries(ABILITIES)) {
@@ -278,7 +297,7 @@ export class Player {
     for (const k of SHOP_UNITS) {
       const hits = foe.filter((b) => STRONG_VS[k]?.includes(b.cls)).length;
       const threat = foe.filter((b) => STRONG_VS[b.cls]?.includes(k)).length;
-      want[k] = st.want[k] + Math.min(4, Math.max(0, hits - 1.5) * 0.9) - Math.min(2, threat * 0.4);
+      want[k] = st.want[k] + (this.taste?.[k] ?? 0) + Math.min(4, Math.max(0, hits - 1.5) * 0.9) - Math.min(2, threat * 0.4);
     }
     this.want = want;
     const byWant = [...SHOP_UNITS].sort((a, b) => want[b] - want[a]);
@@ -290,9 +309,10 @@ export class Player {
       const urgent = pickU && want[pickU] >= 5;
       if (pickU && this.gold >= UNLOCK_COST + UNITS[pickU].cost + (urgent ? 0 : 1) && (urgent || this.rng() < 0.6)) this.unlock(pickU);
     }
-    const top = byWant.find((k) => this.unlocked.has(k));
+    // each copy already fielded makes another of that type less appealing, so squads mix
+    const fresh = (c) => want[c] - 1.2 * this.countOf(c);
     while (!saving && this.board.length < cap) {
-      const k = byWant.find((c) => this.canBuy(c) && (want[c] >= 3 || this.board.length < 3));
+      const k = [...SHOP_UNITS].sort((a, b) => fresh(b) - fresh(a)).find((c) => this.canBuy(c) && (want[c] >= 3 || this.board.length < 3));
       if (!k) break;
       this.buy(k);
     }
@@ -319,6 +339,7 @@ export class Player {
     for (const b of this.board) if (b.fixed && isRaider(b.cls) && ["north", "south", "anvil", "high", "gulch", "flank"].includes(b.zone)) {
       raiders++; if (b.zone === "flank") flank++; else firstLane ??= b.zone;
     }
+    for (const b of this.board) if (!b.fixed) b.zone = null;
     for (const b of [...this.board].sort((a, c) => pref.indexOf(a.cls) - pref.indexOf(c.cls))) {
       if (b.fixed) continue;
       const k = b.cls;
@@ -328,7 +349,7 @@ export class Player {
         raiders++;
       } else if (isRaider(k) || k === "rigger") b.zone = firstLane ?? "north";
       else if (k === "lancer") b.zone = "high";
-      else b.zone = "defend";
+      else { b.zone = this.zoneOk("defend") ? "defend" : isRanged(k) ? "high" : firstLane ?? "north"; }
     }
     if (st.gulchGuard && this.board.length >= 5) {
       const g = !this.board.some((b) => b.zone === "gulch" && !isRaider(b.cls)) && this.board.find((b) => !b.fixed && b.zone === "defend" && !isRanged(b.cls));
