@@ -7,7 +7,7 @@ import { AUDIO_MANIFEST } from "./audio/manifest.js";
 import audioFiles from "virtual:audio-files";
 import { synth } from "./audio/synth.js";
 import { DT, UNITS, CFG, MW, ROUTES, POD, mirror, GameMap, BASE_PADS, RADIUS, STATIC, ABILITIES, SHOP_UNITS, Battle, Unit, STRONG_VS, COUNTER_MULT, MH } from "./game/sim.js";
-import { Match, AI_STYLES, BOARD_MAX, BUILD_SPOTS, UNLOCK_COST, START_TYPES, upgradeCost, ZONES, roleFor, CARDS, TYPE_NAME, isRaider } from "./game/match.js";
+import { Match, AI_STYLES, BOARD_MAX, BUILD_SPOTS, UNLOCK_COST, START_TYPES, upgradeCost, ZONES, roleFor, CARDS, TYPE_NAME, SET_NAME, isRaider } from "./game/match.js";
 import { Renderer, TEAM, PAL, hexA, drawPlanUnit } from "./render/renderer.js";
 import { portrait, bodyHeight, ROLE, ROLE_NAME } from "./render/sprites.js";
 
@@ -24,7 +24,7 @@ const INFO = {
   titan: { name: "Titan", role: "Siege", sig: "Walks to the enemy base: long lobbed cannon and a stomp. Can't carry the flag." },
   turret: { name: "Turret", role: "Building", sig: "" }, mortar: { name: "Mortar", role: "Building", sig: "" }, sentry: { name: "Sentry", role: "Map", sig: "" },
 };
-const ICON = { overclock: "⚡", slipstream: "»", early_drop: "⤓", static_ground: "◎", lane_strike: "✶", supply_drop: "✚", speed_field: "➚", turret: "⌖", mortar: "◉", pad: "⏩", bridge: "⌒" };
+const ICON = { pass: "+2", overclock: "⚡", slipstream: "»", early_drop: "⤓", static_ground: "◎", lane_strike: "✶", supply_drop: "✚", speed_field: "➚", turret: "⌖", mortar: "◉", pad: "⏩", bridge: "⌒" };
 const STAR = (n) => "★".repeat(n);
 const $ = (id) => document.getElementById(id);
 const h = (tag, attrs = {}, ...kids) => {
@@ -144,9 +144,10 @@ function refreshPreview() {
 function pickCard(k) {
   if (!me().pick(k)) return;
   sound("ui_click");
-  if (CARDS[k].type === "building") refreshPreview();
+  if (CARDS[k].type === "building" || CARDS[k].type === "unit") refreshPreview();
   closeModal();
-  if (me().pendingBuild) banner(`Tap a glowing spot to place your ${CARDS[k].name}`, 3000);
+  if (CARDS[k].type === "unit") { const b = me().board.find((v) => v.id === me().freeUnit); banner(`${CARDS[k].name} → ${ZONES[b.zone].label}. Drag it to move it this round.`, 2800); }
+  else if (me().pendingBuild) banner(`Tap a glowing spot to place your ${CARDS[k].name}`, 3000);
   else banner(`${CARDS[k].name}: ${CARDS[k].type === "building" ? "built" : "ready for this round"}`, 2200);
   renderBar();
 }
@@ -371,6 +372,7 @@ function drawPlanOverlay(g) {
       const H = drawPlanUnit(g, b.cls, team, x, y, { star: b.star, alpha: lift ? 0.25 : 1, ring: sel === b.id ? "#ffffff" : null });
       const rad = RADIUS[UNITS[b.cls].weight];
       if (team === "red" && phase === "plan" && !match.sudden && me().canUpgrade(b)) label(g, x + 9, y + rad * 0.7 - H - 6, "▲", PAL.gold, 9);
+      if (team === "red" && phase === "plan" && !b.fixed && p.board.some((v) => v.fixed)) label(g, x, y + rad + 8, "NEW", PAL.teal, 8);
       void H;
     }
   }
@@ -624,16 +626,18 @@ function showCards() {
   const p = me();
   if (p.card) return;
   modal("wide",
-    h("div", { class: "pick-title" }, match.sudden ? "Sudden Flag: pick a card" : `Round ${match.round}: pick a free card`),
-    h("div", { class: "pick-sub" }, "Both teams choose from these same three. You'll see the enemy's pick at the reveal."),
-    h("div", { class: "cards" }, match.cards.map((k) => {
+    h("div", { class: "pick-title" }, match.sudden ? "Sudden Flag: pick a power-up" : `Round ${match.round}: pick a free ${{ unit: "unit", building: "building", power: "power-up" }[match.set]}`),
+    h("div", { class: "pick-sub" }, `Both teams choose from the same set. Sets rotate each round: free units, then buildings, then power-ups. You'll see the enemy's pick at the reveal.`),
+    h("div", { class: "cards" }, [...match.cards, ...(match.cards.some((k) => p.canPick(k)) ? [] : ["pass"])].map((k) => {
       const c = CARDS[k];
       const ok = p.canPick(k);
       return h("button", { class: `rcard ${c.type}`, disabled: !ok, onclick: () => pickCard(k) },
-        h("div", { class: "ty" }, TYPE_NAME[c.type]), h("div", { class: "ic" }, ICON[k]), h("div", { class: "nm" }, c.name), h("div", { class: "tx" }, c.text),
-        h("div", { class: "go" }, ok ? "Take it" : "Already maxed"));
+        h("div", { class: "ty" }, TYPE_NAME[c.type]), h("div", { class: "ic" }, c.type === "unit" ? h("canvas", { "data-cls": c.cls }) : ICON[k]), h("div", { class: "nm" }, c.name),
+        h("div", { class: "tx" }, c.type === "unit" ? `${INFO[c.cls].role}. ${abilityOf("red", c.cls)?.name}: ${abilityOf("red", c.cls)?.text} Strong vs ${strongText(c.cls)}.${me().unlocked.has(c.cls) ? "" : " Not in your shop: this is a free trial."}` : c.text),
+        h("div", { class: "go" }, ok ? "Take it" : c.type === "unit" ? "Squad is full" : "Already maxed"));
     })),
     h("div", { class: "pick-foot" }, h("button", { onclick: closeModal }, "Look at the map first")));
+  requestAnimationFrame(() => { for (const c of $("modal").querySelectorAll(".rcard canvas[data-cls]")) portrait(c, c.dataset.cls); });
 }
 
 // ── dragging (mouse and touch) ───────────────────────────────
@@ -722,7 +726,10 @@ function tryBuy(d, zone) {
 window.addEventListener("pointermove", (e) => {
   if (drag && e.pointerId === drag.pid) {
     if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 7) {
-      if (drag.kind !== "unit" && !drag.ok) return;
+      if (!drag.ok) {
+        if (drag.kind === "unit" && !drag.warned) { drag.warned = true; banner("Locked in: units from earlier rounds stay where they are. Only new units can move.", 2400); }
+        return;
+      }
       drag.moved = true; closePop(); showGhost(drag.cls);
     }
     if (drag.moved) moveDrag(e.clientX, e.clientY);
@@ -743,7 +750,7 @@ canvas.addEventListener("pointerdown", (e) => {
     if (i != null && p.placeBuilding(i)) { sound("ui_click"); banner(`${CARDS[kind].name} built`, 1600); refreshPreview(); renderBar(); return; }
   }
   const b = unitHit(wx, wy);
-  if (b) beginDrag(e, null, { kind: "unit", id: b.id, cls: b.cls, ok: true });
+  if (b) beginDrag(e, null, { kind: "unit", id: b.id, cls: b.cls, ok: !b.fixed });
   else closePop();
 });
 
@@ -761,11 +768,11 @@ function openPop(id) {
   pop.replaceChildren(
     h("button", { class: "x", onclick: closePop }, "×"),
     h("div", { class: "nm" }, INFO[b.cls].name, h("span", { class: "stars" }, STAR(b.star))),
-    h("div", { class: "role" }, roleFor(b.cls, b.zone).text),
+    h("div", { class: "role" }, roleFor(b.cls, b.zone).text, b.fixed ? " · 🔒 locked in" : ""),
     ab && h("div", { class: "sig" }, h("b", {}, ab.name), ": ", ab.text),
     h("div", { class: "acts" },
       !sudden && uc != null && h("button", { class: "up", disabled: !p.canUpgrade(b), title: "+60% HP and damage at ★★, +130% at ★★★", onclick: () => { p.upgrade(b.id); sound("ui_click"); openPop(id); renderBar(); } }, `Upgrade to ${STAR(b.star + 1)} · ${uc}g`),
-      !sudden && h("button", { onclick: () => { p.sell(b.id); sound("ui_click"); closePop(); renderBar(); } }, `Sell +${refund}g`)),
+      !sudden && !b.fixed && h("button", { onclick: () => { p.sell(b.id); sound("ui_click"); closePop(); renderBar(); } }, `Sell +${refund}g`)),
   );
   pop.hidden = false;
   placePop();
@@ -844,13 +851,13 @@ function showHelp() {
     h("h2", {}, "How to play"),
     h("h3", {}, "Each round"),
     h("ul", {},
-      h("li", {}, "Pick one free card. Both teams choose from the same three: a tactic and a call-in last one round, a building stays all match."),
+      h("li", {}, "Pick one free card. Both teams choose from the same set of three, and the set rotates each round: free units, then buildings (they stay all match), then power-ups (one round)."),
       h("li", {}, `Before the match, pick a free starting lineup of ${START_TYPES} unit types (one of each starts on the field) and one of four abilities for each unit type.`),
       h("li", {}, `The shop always shows all 8 unit types. Types in your lineup cost their base price. Any other type costs ${UNLOCK_COST} gold to unlock once, then its base price.`),
       h("li", {}, `Counters: each unit deals +${Math.round((COUNTER_MULT - 1) * 100)}% damage to the types it is strong against. Guards and Arcwrights punish raiders that run in packs; a lone raider barely notices. Try match-ups in the Duel arena (⚔).`),
       h("li", {}, `Drag units from the bar onto the map, up to ${BOARD_MAX}. Tap a card to drop it in a sensible spot. Go wide with lots of cheap units, or upgrade a few into ★★ and ★★★ (+60% / +130% HP and damage).`),
       h("li", {}, "Where you drop a unit is its job. Raiders (Dasher, Breacher) in a lane raid down it. Anyone else in a lane escorts raiders there. The flank teleporter (max 2) sends a unit by drop pod into the enemy Gulch. Defend holds your flag; Lancer and Arcwright overwatch from Defend or the High road."),
-      h("li", {}, "Units stay on the field between rounds. Drag them to change lanes, drag one onto the bar to sell it (full refund), or tap one to upgrade it."),
+      h("li", {}, "Units stay on the field between rounds and are locked in once a round is played: they can't move or be sold, only upgraded. Units you add this round (marked NEW) can be dragged to another zone or onto the bar to sell (full refund)."),
       h("li", {}, "Building cards (Turret, Mortar, Boost Pad) let you choose the spot: tap one of the glowing spots on your half."),
       h("li", {}, "Ready, then Reveal shows the enemy squad and card. The battle plays itself for 60 seconds."),
     ),
@@ -858,7 +865,7 @@ function showHelp() {
     h("ul", {},
       h("li", {}, "Carry the enemy flag to your own stand while your flag is home. First to 3 captures wins; after round 4 comes Sudden Flag."),
       h("li", {}, "Carriers can't shoot. A big push knocks the flag loose. Speed is armor: fast carriers are hard to hit."),
-      h("li", {}, "Income: 5 gold a round, +2 per capture last round, +1 if you're behind."),
+      h("li", {}, "Income: 6 gold a round, +2 per capture last round, +1 if you're behind."),
     ),
     h("h3", {}, "Controls"),
     h("p", {}, h("kbd", {}, "Space"), " pause · ", h("kbd", {}, "1"), " ", h("kbd", {}, "2"), " ", h("kbd", {}, "3"), " speed · ", h("kbd", {}, "Enter"), " ready · ", h("kbd", {}, "M"), " mute"),

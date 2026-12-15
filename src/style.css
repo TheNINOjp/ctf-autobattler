@@ -239,3 +239,6 @@ kbd { background: #2a2636; border: 1px solid #423b55; border-radius: 4px; paddin
   .dside .opts { grid-template-columns: repeat(4, 1fr); } .dside .opts button { font-size: 9.5px; padding: 2px 3px; }
   .dside .abtx { display: none; } .dvs { font-size: 15px; } .dside { padding: 5px; } .dside h3 { font-size: 12px; margin-bottom: 3px; }
 }
+.rcard.unit { --c: #ff8a5c; }
+.rcard .ic canvas { width: 46px; height: 46px; }
+.rcard.pass { --c: var(--gold); }

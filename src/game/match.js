@@ -53,7 +53,13 @@ export const CARDS = {
   pad: { type: "building", name: "Boost Pad", text: "An extra pad aimed at the enemy, on a spot you choose, for the rest of the match. Max 2." },
   bridge: { type: "building", name: "Gulch Bridge", text: "A ramp from the south lane into the Gulch on your half: a new escape route." },
 };
-export const TYPE_NAME = { tactic: "Tactic · this round", callin: "Call-in · this round", building: "Building · all match" };
+// when nothing in the set fits (say, a free-unit set with a full squad), the player takes 2 gold instead
+CARDS.pass = { type: "pass", name: "Take 2 gold", text: "Nothing in this set fits your squad, so take 2 gold instead." };
+for (const k of SHOP_UNITS) CARDS[`unit_${k}`] = { type: "unit", cls: k, name: `Free ${k[0].toUpperCase()}${k.slice(1)}`, text: "One free unit of this type, placed this round. It doesn't unlock the type in the shop." };
+export const TYPE_NAME = { tactic: "Power-up · this round", callin: "Power-up · this round", building: "Building · all match", unit: "Free unit", pass: "Nothing fits" };
+/** Each round deals one themed set: free units, then buildings, then power-ups, and around again. */
+export const SET_ORDER = ["unit", "building", "power"];
+export const SET_NAME = { unit: "Free unit", building: "Building", power: "Power-up" };
 
 // Where each building may go (red half; blue mirrors). You choose the spot when you take the card.
 export const BUILD_SPOTS = {
@@ -162,9 +168,11 @@ export class Player {
     if (zone === "flank") return this.board.filter((b) => b.zone === "flank").length < 2;
     return true;
   }
+  /** Units placed in an earlier round are committed: they can't be moved or sold, only upgraded. */
+  lockBoard() { for (const b of this.board) b.fixed = true; }
   move(id, zone) {
     const b = this.board.find((x) => x.id === id);
-    if (!b || b.zone === zone || !this.zoneOk(zone)) return false;
+    if (!b || b.fixed || b.zone === zone || !this.zoneOk(zone)) return false;
     b.zone = zone;
     return true;
   }
@@ -172,6 +180,7 @@ export class Player {
     const i = this.board.findIndex((b) => b.id === id);
     if (i < 0) return 0;
     const b = this.board[i];
+    if (b.fixed) return 0;
     const refund = b.spent;
     this.gold += refund;
     this.board.splice(i, 1);
@@ -206,7 +215,9 @@ export class Player {
   }
 
   // ── cards ──────────────────────────────────────────────────
-  canPick(card) {
+  canPick(card, choices = null) {
+    if (card === "pass") return !choices || !choices.some((c) => c !== "pass" && this.canPick(c));
+    if (CARDS[card]?.type === "unit") return this.board.length < BOARD_MAX;
     if (BUILD_MAX[card]) return this.built(card).length < BUILD_MAX[card] && this.freeSpots(card).length > 0;
     if (card === "bridge") return !this.bridge;
     return true;
@@ -220,18 +231,24 @@ export class Player {
     else if (t === "callin") this.callin = card;
     else if (BUILD_MAX[card]) this.pendingBuild = card; // placed on a spot of the player's choice
     else if (card === "bridge") this.bridge = true;
+    else if (t === "pass") this.gold += 2;
+    else if (t === "unit") { const r = this.addUnit(CARDS[card].cls); r.added.spent = 0; this.freeUnit = r.added.id; }
     return true;
   }
 
   startPlan() {
-    this.callin = null; this.tactic = null; this.card = null;
+    this.callin = null; this.tactic = null; this.card = null; this.freeUnit = null;
   }
 
   // ── AI ─────────────────────────────────────────────────────
   aiPickCard(choices) {
     const pref = STYLES[this.style].cards;
-    const ok = choices.filter((c) => this.canPick(c)).sort((a, b) => pref.indexOf(a) - pref.indexOf(b));
+    const want = this.want ?? STYLES[this.style].want;
+    const rank = (c) => (CARDS[c].type === "unit" ? -want[CARDS[c].cls] : pref.indexOf(c));
+    const ok = choices.filter((c) => this.canPick(c)).sort((a, b) => rank(a) - rank(b));
     if (ok.length) this.pick(ok[0]);
+    else this.pick("pass");
+    if (this.card && CARDS[this.card].type === "unit") this.aiZones();
     if (this.pendingBuild) {
       const free = this.freeSpots(this.pendingBuild);
       this.placeBuilding(free[Math.floor(this.rng() * free.length)]);
@@ -266,25 +283,21 @@ export class Player {
     this.want = want;
     const byWant = [...SHOP_UNITS].sort((a, b) => want[b] - want[a]);
     // unlock one new type now and then, when there's gold to also field it
-    if (rnd >= 2 && this.board.length < st.cap) {
+    // facing a raider rush, grow the squad past the style's usual size to fit counters
+    const cap = foe.filter((b) => isRaider(b.cls)).length >= 4 ? BOARD_MAX : st.cap;
+    if (rnd >= 2 && this.board.length < cap) {
       const pickU = byWant.find((k) => !this.unlocked.has(k) && want[k] >= 3);
       const urgent = pickU && want[pickU] >= 5;
       if (pickU && this.gold >= UNLOCK_COST + UNITS[pickU].cost + (urgent ? 0 : 1) && (urgent || this.rng() < 0.6)) this.unlock(pickU);
     }
     const top = byWant.find((k) => this.unlocked.has(k));
-    // facing a rush with a full squad: trade a spare raider for the counter
-    if (top && want[top] >= 6 && this.board.length >= st.cap && !isRaider(top)) {
-      const raiders = this.board.filter((b) => isRaider(b.cls) && b.star === 1);
-      const worst = raiders.length > 2 ? raiders.sort((a, b) => want[a.cls] - want[b.cls])[0] : null;
-      if (worst && want[worst.cls] < want[top] - 3) this.sell(worst.id);
-    }
-    while (!saving && this.board.length < st.cap) {
+    while (!saving && this.board.length < cap) {
       const k = byWant.find((c) => this.canBuy(c) && (want[c] >= 3 || this.board.length < 3));
       if (!k) break;
       this.buy(k);
     }
     const pref = ["dasher", "breacher", "interceptor", "bulwark", "lancer", "arcwright", "warden", "rigger"];
-    if (!saving && (st.upgrade || this.board.length >= st.cap)) {
+    if (!saving && (st.upgrade || this.board.length >= cap)) {
       for (let pass = 0; pass < 2; pass++) {
         for (const b of [...this.board].sort((a, c) => pref.indexOf(a.cls) - pref.indexOf(c.cls))) this.upgrade(b.id);
       }
@@ -302,7 +315,12 @@ export class Player {
     let raiders = 0, flank = 0;
     const pref = ["dasher", "breacher", "interceptor", "rigger", "bulwark", "warden", "lancer", "arcwright"];
     let firstLane = null;
+    // committed units keep their zone; count them first so new ones fill the gaps
+    for (const b of this.board) if (b.fixed && isRaider(b.cls) && ["north", "south", "anvil", "high", "gulch", "flank"].includes(b.zone)) {
+      raiders++; if (b.zone === "flank") flank++; else firstLane ??= b.zone;
+    }
     for (const b of [...this.board].sort((a, c) => pref.indexOf(a.cls) - pref.indexOf(c.cls))) {
+      if (b.fixed) continue;
       const k = b.cls;
       if (isRaider(k) && raiders < st.raiders + 2) {
         if (flank < st.flank && raiders >= 1) { b.zone = "flank"; flank++; }
@@ -313,7 +331,7 @@ export class Player {
       else b.zone = "defend";
     }
     if (st.gulchGuard && this.board.length >= 5) {
-      const g = this.board.find((b) => b.zone === "defend" && !isRanged(b.cls));
+      const g = !this.board.some((b) => b.zone === "gulch" && !isRaider(b.cls)) && this.board.find((b) => !b.fixed && b.zone === "defend" && !isRanged(b.cls));
       if (g) g.zone = "gulch";
     }
   }
@@ -379,8 +397,11 @@ export class Match {
   drawCards() {
     const r = this.cardRng;
     const of = (type) => Object.keys(CARDS).filter((k) => CARDS[k].type === type);
-    if (this.sudden) return r.sample([...of("tactic"), ...of("callin")], 3);
-    return [r.choice(of("tactic")), r.choice(of("callin")), r.choice(of("building"))];
+    const power = [...of("tactic"), ...of("callin")];
+    this.set = this.sudden ? "power" : SET_ORDER[(this.round - 1) % SET_ORDER.length];
+    if (this.set === "unit") return r.sample(of("unit"), 3);
+    if (this.set === "building") return r.sample(of("building"), 3);
+    return r.sample(power, 3);
   }
 
   /** Start the Plan phase of the next round: pay income, roll shops, draw the shared cards, let the AI plan. */
@@ -431,6 +452,7 @@ export class Match {
       p.routeFail[u.route] = u.stats.grabs === 0 ? (p.routeFail[u.route] || 0) + 1 : 0;
     }
     this.lastCaps = caps;
+    for (const t of ["red", "blue"]) this.players[t].lockBoard();
     const mvp = [...this.battle.units].filter((u) => !STATIC.has(u.cls)).sort((a, b) => score(b) - score(a))[0];
     const rec = { round: this.round, caps, score: { ...this.score }, mvp: mvp ? { uid: mvp.uid, team: mvp.team, cls: mvp.cls, stats: { ...mvp.stats } } : null };
     this.history.push(rec);
