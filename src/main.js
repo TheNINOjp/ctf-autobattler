@@ -552,7 +552,7 @@ function cardChip(team) {
   const p = match.players[team];
   if (!p.card) return null;
   const c = CARDS[p.card];
-  return h("div", { class: `c ${c.type} ${team === "blue" ? "b" : ""}`, title: c.text, onclick: () => banner(`${c.name}: ${c.text}`, 4000) }, team === "red" ? "" : h("small", {}, "Enemy: "), `${ICON[p.card]} ${c.name}`);
+  return h("div", { class: `c ${c.type} ${team === "blue" ? "b" : ""}`, title: c.text, onclick: () => banner(`${c.name}: ${c.text}`, 4000) }, team === "red" ? "" : h("small", {}, "Enemy: "), `${ICON[p.card] ?? (c.type === "unit" ? "✚" : "")} ${c.name}`.trim());
 }
 
 function planBar() {
