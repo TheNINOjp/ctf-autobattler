@@ -542,22 +542,28 @@ export class Battle {
       return [ef.x, ef.y];
     }
     if (u.order === "hold") {
-      if (of.state === "carried") return [of.carrier.x, of.carrier.y];
+      // Gulch guards stay on post: they only jump a carrier that comes within reach of the Gulch
+      if (of.state === "carried" && (u.route !== "gulch" || hypot(of.carrier.x - u.home[0], of.carrier.y - u.home[1]) < 220)) return [of.carrier.x, of.carrier.y];
       return u.home;
     }
     if (u.order === "escort") {
       if (of.state === "carried" && hypot(of.carrier.x - u.x, of.carrier.y - u.y) < 260) return [of.carrier.x, of.carrier.y];
-      const mates = this.friends(u).filter((v) => v.order === "raid" || v.order === "flank" || v.carrying);
-      if (mates.length) {
-        let m = mates[0], best = 1e9;
-        for (const v of mates) {
-          // stick with the raider in your own lane, unless someone has the flag
-          const s = (v.carrying ? 0 : 1e6) + (u.lane && v.route !== u.lane && !v.carrying ? 5e5 : 0) + hypot(v.x - u.x, v.y - u.y);
-          if (s < best) { best = s; m = v; }
-        }
-        return this.wingSpot(u, m);
+      // 1) a teammate has the flag and is near: run beside it
+      const carrier = this.friends(u).find((v) => v.carrying);
+      if (carrier && hypot(carrier.x - u.x, carrier.y - u.y) < 360) return this.wingSpot(u, carrier);
+      // 2) a raider in your own lane: run beside it
+      let m = null, best = 1e9;
+      for (const v of this.friends(u)) {
+        if (v.order !== "raid" || (u.lane && v.route !== u.lane)) continue;
+        const d = hypot(v.x - u.x, v.y - u.y);
+        if (d < best) { best = d; m = v; }
       }
-      return mirror(CFG.spawn, u.team);
+      // only run with a raider that is close; don't trek back to meet one that just respawned
+      if (m && best < 200) return this.wingSpot(u, m);
+      // 3) nobody close to escort: push up your own lane and hold midfield (never walk back to spawn)
+      const route = ROUTES[u.lane] ?? ROUTES[u.route] ?? ROUTES.north;
+      const [px, py] = mirror(route[Math.min(1, route.length - 1)], u.team);
+      return [px + (u.team === "red" ? 70 : -70), py];
     }
     if (u.order === "siege") {
       if (of.state === "carried" && hypot(of.carrier.x - u.x, of.carrier.y - u.y) < 250) return [of.carrier.x, of.carrier.y];
@@ -690,7 +696,7 @@ export class Battle {
     if (t < u.unfoldUntil) return;
     let [gx, gy] = this.goalFor(u);
     const of = this.flags[u.team];
-    const chasing = of.state === "carried" && (u.order === "hold" || u.order === "escort");
+    const chasing = of.state === "carried" && (u.order === "hold" || u.order === "escort") && !(u.order === "hold" && u.route === "gulch" && hypot(of.carrier.x - u.home[0], of.carrier.y - u.home[1]) >= 220);
     const foe = chasing ? null : this.engageTarget(u);
     u.dueling = !!foe;
     if (foe) [gx, gy] = this.duelSpot(u, foe);
@@ -1311,7 +1317,7 @@ export class Battle {
           u.escape = false; u.escapeWp = 0;
           const near = this.enemies(u).filter((v) => !v.isStatic && hypot(v.x - u.x, v.y - u.y) < 170);
           // escape through the Gulch only if nobody is guarding it
-          u.escape = near.length >= 2 && !this.enemies(u).some((v) => v.order === "hold" && v.route === "gulch");
+          u.escape = near.length >= 2 && !this.enemies(u).some((v) => v.order === "hold" && v.route === "gulch" && hypot(v.x - v.home[0], v.y - v.home[1]) < 200);
           if (u.ab === "slick") this.fields.push({ kind: "stasis", x: u.x, y: u.y, r: 34, until: this.t + 3, team: u.team });
           this.emit("flag_pickup", { unit: u.uid, team: u.team, flagTeam: team, speed: Math.round((u.speed() / u.base) * 100) / 100, x: u.x, y: u.y, escape: u.escape });
           break;
